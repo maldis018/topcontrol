@@ -126,9 +126,9 @@ mod mac {
         });
     }
 
-    /// The accent in sRGB. `controlAccentColor` is a dynamic color with no
-    /// fixed color space; asking a non-RGB color for its red component
-    /// raises an exception, so convert first.
+    /// The accent in sRGB. Apple says not to assume the color space of
+    /// `controlAccentColor`, so convert before reading the components (on
+    /// macOS 27 every accent, Graphite included, was already sRGB).
     fn read() -> Option<slint::Color> {
         let c =
             NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
