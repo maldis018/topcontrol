@@ -30,7 +30,7 @@ mod scenes;
 mod ui;
 mod update;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod accent;
 #[cfg(target_os = "linux")]
 mod audio;
@@ -735,7 +735,7 @@ fn main() -> Result<()> {
         settings,
         scene,
     });
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     accent::watch();
 
     let (dev, dev_thread) =

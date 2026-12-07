@@ -41,6 +41,12 @@ resvg = { version = "0.49", default-features = false }
 # Bring the window to the front when a second copy starts (ui::show_main).
 # The winit accessor is Slint's unstable API, so it is tied to Slint 1.19.
 slint = { version = "1.19", features = ["unstable-winit-030"] }
+# Reads the accent color: Slint 1.19.1 never gets it on macOS (see
+# src/accent.rs).
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSColor", "NSColorSpace", "objc2-core-foundation"] }
+# Sets Slint's accent so standard widgets follow too. An internal crate, so
+# pinned to the exact Slint version: bump both together.
+i-slint-core = "=1.19.1"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 # Tray: menu bar on macOS, notification area on Windows (systray.rs).
