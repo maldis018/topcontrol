@@ -1,0 +1,79 @@
+[package]
+name = "topcontrol"
+description = "Top Control: unofficial desktop app for TOPPING DACs (Slint; tray via ksni on Linux)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+topctl-proto.workspace = true
+topctl-device.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+slint = "1.19"
+toml = "1"
+dirs = "6"
+serde_json.workspace = true
+# Updater: GitHub Releases over HTTPS (rustls, bundled Mozilla roots),
+# SHA-256 and minisign checks: Ed25519 (minisign-verify) and SLH-DSA
+# (slh-dsa, pure Rust; verification needs none of its default features).
+ureq = { version = "3.6", features = ["json"] }
+sha2 = "0.11"
+minisign-verify = "0.3"
+slh-dsa = { version = "0.2", default-features = false }
+base64 = "0.23"
+semver = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# ksni's default `tokio` feature clashes with the async-io zbus that Slint's
+# accessibility stack brings in (G0).
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+pulseaudio = "0.3.2"
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+# Renders the tray icon SVGs to pixmaps. Same version Slint already uses.
+resvg = { version = "0.49", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Bring the window to the front when a second copy starts (ui::show_main).
+# The winit accessor is Slint's unstable API, so it is tied to Slint 1.19.
+slint = { version = "1.19", features = ["unstable-winit-030"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+# Tray: menu bar on macOS, notification area on Windows (systray.rs).
+# tray-icon 0.28 brings muda 0.22, a separate copy from the muda 0.21 that
+# Slint uses, so the tray's menu events never go through Slint's global
+# muda event handler (muda allows only one per process).
+tray-icon = { version = "0.28", default-features = false }
+# Renders the tray icon SVGs at run time, as on Linux.
+resvg = { version = "0.49", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# Start at login (autostart.rs): the HKCU Run value. Microsoft's safe
+# registry API; 0.6 shares windows-link, windows-result and windows-strings
+# with what the lockfile already has.
+windows-registry = "0.6"
+
+[target.'cfg(unix)'.dependencies]
+# SIGINT, SIGTERM and SIGHUP end the event loop, so every exit saves.
+signal-hook = "0.3"
+
+[build-dependencies]
+slint-build = "1.19"
+
+# The workspace forbids unsafe code, but the code Slint generates carries
+# `#[allow(unsafe_code)]`, which `forbid` rejects. `deny` still keeps unsafe
+# out of this crate's own code.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Only for examples/snapshot.rs (offscreen screenshots); not in the app build.
+[dev-dependencies]
+slint = { version = "1.19", features = ["renderer-software", "software-renderer-systemfonts"] }
+png = "0.18"

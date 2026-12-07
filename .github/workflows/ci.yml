@@ -1,0 +1,156 @@
+name: CI
+
+# The repo is private: macOS runner minutes count 10x (Windows 2x) against
+# the free Actions quota. So docs-only changes skip CI, and pull requests
+# and pushes run on Linux only. Windows and macOS run only when started by
+# hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref
+# <branch>`. Once the repo is public (free minutes), go back to the full
+# matrix everywhere.
+on:
+  push:
+    branches: [main, macos-app-bundle]
+    paths-ignore: ["**.md", "docs/**", "LICENSE-*"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE-*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '[{"name":"linux","os":"ubuntu-latest"}]' || '[{"name":"linux","os":"ubuntu-latest"},{"name":"windows","os":"windows-latest"},{"name":"macos","os":"macos-latest"}]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      # Slint (the GUI crate) links fontconfig on Linux; xkbcommon and
+      # Wayland are loaded at run time.
+      - name: GUI build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev
+      - uses: Swatinem/rust-cache@v2
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: build
+        run: cargo build --workspace --all-targets --locked
+      - name: test
+        run: cargo test --workspace --locked
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The macOS app bundle (Info.plist, icon, ad-hoc signature) must
+      # still assemble from the debug build above.
+      - name: macOS app bundle
+        if: runner.os == 'macOS'
+        run: packaging/macos/make-app.sh --debug --no-build
+      # hidapi must stay on its pure-Rust Linux backend
+      # (linux-native-basic-udev): no libudev, no libusb, no C hidapi found
+      # through pkg-config. Any other hidapi Linux feature (including its
+      # default, linux-static-hidraw) compiles C and links libudev.
+      - name: pure-Rust HID stack on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tree=$(cargo tree --workspace -e normal --locked --prefix none)
+          if grep -Ei 'libudev-sys|libusb|(^|[^-])udev v' <<<"$tree"; then
+            echo "the Linux build pulls in libudev or libusb" >&2
+            exit 1
+          fi
+          features=$(cargo tree --workspace -e features --locked --prefix none -i hidapi | grep 'hidapi feature' | sort -u)
+          echo "$features"
+          if grep -v '"linux-native-basic-udev"' <<<"$features"; then
+            echo "hidapi is built with a C or pkg-config Linux backend" >&2
+            exit 1
+          fi
+      # The updater looks for its asset names in update.rs (asset_name),
+      # each with .minisig and .minisig2, and the trusted comment
+      # "v<version> <asset>" in both; release.yml must produce all of them.
+      - name: updater assets and signatures match the release workflow
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          names=$(sed -n 's/.*Some("\(topcontrol-[^"]*\)").*/\1/p' crates/topcontrol/src/update.rs | sort -u)
+          echo "update.rs asset names:" ${names}
+          [[ -n "${names}" ]] || { echo "no asset name found in update.rs" >&2; exit 1; }
+          for want in topcontrol-linux-x86_64 topcontrol-windows-x86_64.exe topcontrol-macos-aarch64.app.zip; do
+            grep -qxF "${want}" <<<"${names}" || { echo "update.rs no longer names ${want}" >&2; exit 1; }
+          done
+          for name in ${names}; do
+            # Staged under exactly this name...
+            grep -qF " dist/${name}" .github/workflows/release.yml \
+              || { echo "release.yml doesn't stage dist/${name}" >&2; exit 1; }
+            # ...by a build that includes the app.
+            suffix="${name#topcontrol-}"
+            suffix="${suffix%.exe}"
+            suffix="${suffix%.app.zip}"
+            grep -qE "packages: \"[^\"]*-p topcontrol[^\"]*\", suffix: ${suffix}," .github/workflows/release.yml \
+              || { echo "release.yml doesn't build the app for ${suffix}" >&2; exit 1; }
+          done
+          grep -qF 'ditto -c -k --keepParent "target/release/Top Control.app" dist/topcontrol-macos-aarch64.app.zip' .github/workflows/release.yml \
+            || { echo "release.yml no longer zips Top Control.app with ditto --keepParent" >&2; exit 1; }
+          grep -qF 'format!("v{version} {name}")' crates/topcontrol/src/update.rs \
+            || { echo "update.rs expects a different trusted comment" >&2; exit 1; }
+          grep -qF 'format!("{name}.minisig")' crates/topcontrol/src/update.rs \
+            && grep -qF 'format!("{name}.minisig2")' crates/topcontrol/src/update.rs \
+            || { echo "update.rs no longer looks for .minisig and .minisig2" >&2; exit 1; }
+          # Every staged file is signed (only .sha256 files are skipped).
+          grep -qF -- "files=\$(ls | grep -vE '\.sha256\$')" .github/workflows/release.yml \
+            || { echo "release.yml no longer signs every staged file" >&2; exit 1; }
+          # Ed25519 (default .minisig) and SLH-DSA (.minisig2), same comment.
+          grep -qF -- 'minisign -S -s "${key}" -m "$f" -t "${GITHUB_REF_NAME} $f"' .github/workflows/release.yml \
+            || { echo "release.yml no longer makes the Ed25519 .minisig with the trusted comment" >&2; exit 1; }
+          grep -qF -- '"${minisign2}" -S -s "${key2}" -m "$f" -x "$f.minisig2" -t "${GITHUB_REF_NAME} $f"' .github/workflows/release.yml \
+            || { echo "release.yml no longer makes the SLH-DSA .minisig2 with the trusted comment" >&2; exit 1; }
+      # The macOS update is a ditto zip of the bundle: it must unpack to a
+      # bundle that still passes the checks the updater makes.
+      - name: macOS app zip round trip
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          t="$(mktemp -d)"
+          ditto -c -k --keepParent "target/debug/Top Control.app" "${t}/app.zip"
+          ditto -x -k "${t}/app.zip" "${t}/x"
+          codesign --verify --strict "${t}/x/Top Control.app"
+          want="topcontrol $(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          got="$("${t}/x/Top Control.app/Contents/MacOS/topcontrol" --version)"
+          [[ "${got}" == "${want}" ]] || { echo "unpacked app says ${got}, want ${want}" >&2; exit 1; }
+      - name: release binary
+        if: runner.os != 'Linux'
+        run: cargo build --release --locked -p topctl ${{ runner.os == 'Windows' && '-p topcontrol' || '' }}
+      # The release app is a GUI-subsystem program (no console window), and
+      # the updater checks a new one by reading its --version from a pipe.
+      - name: Windows app is GUI-subsystem and prints its version to a pipe
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=target/release/topcontrol.exe
+          subsystem=$(python -c 'import struct,sys; d=open(sys.argv[1],"rb").read(4096); o=struct.unpack_from("<I",d,0x3c)[0]; print(struct.unpack_from("<H",d,o+0x5c)[0])' "${exe}")
+          [[ "${subsystem}" == 2 ]] || { echo "PE subsystem is ${subsystem}, not 2 (Windows GUI)" >&2; exit 1; }
+          want="topcontrol $(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          got="$("${exe}" --version | tr -d '\r')"
+          [[ "${got}" == "${want}" ]] || { echo "--version printed '${got}', want '${want}'" >&2; exit 1; }
+      - name: upload binary
+        if: runner.os != 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: topctl-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            target/release/topctl
+            target/release/topctl.exe
+          if-no-files-found: error
+          retention-days: 14

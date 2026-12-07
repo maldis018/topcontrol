@@ -1,0 +1,29 @@
+[package]
+name = "topctl-device"
+description = "Transport, discovery and session handling for the TOPPING E50 II (through hidapi; pure Rust on Linux)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+topctl-proto.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+hidapi.workspace = true
+
+# linux-native-basic-udev: hidapi's pure-Rust Linux backend. It reads
+# /dev/hidraw and sysfs, compiles no C, and needs neither libudev nor libusb
+# (libusb would also detach the kernel driver). CI checks it stays that way.
+[target.'cfg(target_os = "linux")'.dependencies]
+hidapi = { workspace = true, features = ["linux-native-basic-udev"] }
+
+# macos-shared-device: open without seizing, so other apps can still open
+# the DAC (as on Linux and Windows).
+[target.'cfg(target_os = "macos")'.dependencies]
+hidapi = { workspace = true, features = ["macos-shared-device"] }
+
+[lints]
+workspace = true

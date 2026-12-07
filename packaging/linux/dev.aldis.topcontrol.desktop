@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Top Control
+GenericName=DAC Control
+Comment=Unofficial control app for TOPPING DACs
+Exec=topcontrol
+Icon=dev.aldis.topcontrol
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+Keywords=DAC;TOPPING;E50;volume;
+StartupWMClass=dev.aldis.topcontrol

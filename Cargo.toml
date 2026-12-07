@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["crates/topctl-proto", "crates/topctl-device", "crates/topctl", "crates/topcontrol"]
+
+[workspace.package]
+version = "0.5.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+topctl-proto = { path = "crates/topctl-proto" }
+topctl-device = { path = "crates/topctl-device" }
+anyhow = "1"
+clap = { version = "4.6", features = ["derive"] }
+clap_complete = "4.6"
+clap_mangen = "0.3"
+hidapi = { version = "2.6", default-features = false }
+proptest = "1.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+strip = true

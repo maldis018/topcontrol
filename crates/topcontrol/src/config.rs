@@ -1,0 +1,181 @@
+//! Persistent settings: window size, volume limits, preferences and
+//! scenes, in `<config dir>/topcontrol/gui.toml` (`~/.config/topcontrol/gui.toml`
+//! on Linux).
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use tracing::warn;
+
+use crate::scenes::Scene;
+use crate::volume::Limits;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Window {
+    /// Logical pixels.
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Default for Window {
+    fn default() -> Self {
+        Self {
+            width: 720.0,
+            height: 480.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    /// Volume keys drive the DAC while the E50 II is the default output.
+    pub volume_keys: bool,
+    /// Scale steps per key press or scroll notch (1 or 2).
+    pub key_step: u8,
+    /// Hold the E50 II's OS volume at 100%. Off by default: see
+    /// docs/gui-design.md for the hearing-safety rule it follows.
+    pub hold_os_volume: bool,
+    /// Start in the tray at login (Linux: an XDG autostart entry).
+    pub autostart: bool,
+    /// Check GitHub Releases at startup and daily, and install newer
+    /// versions (see `update.rs`).
+    pub auto_update: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            volume_keys: true,
+            key_step: 1,
+            hold_os_volume: false,
+            autostart: true,
+            auto_update: true,
+        }
+    }
+}
+
+impl Prefs {
+    pub fn step(&self) -> i32 {
+        i32::from(self.key_step.clamp(1, 2))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub window: Window,
+    /// `None` until the first connection, which sets the ceiling to the
+    /// level the DAC is at.
+    pub limits: Option<Limits>,
+    pub prefs: Prefs,
+    #[serde(rename = "scene")]
+    pub scenes: Vec<Scene>,
+}
+
+pub fn path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("topcontrol").join("gui.toml"))
+}
+
+/// Where versions before the rename kept the file.
+fn old_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("e50ctl").join("gui.toml"))
+}
+
+/// Copy the settings from the pre-rename location if there are none at the
+/// new one yet. The old file is left in place.
+fn migrate(new: &std::path::Path) {
+    let Some(old) = old_path() else { return };
+    if new.exists() || !old.exists() {
+        return;
+    }
+    let copied = new
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::copy(&old, new));
+    match copied {
+        Ok(_) => tracing::info!(from = %old.display(), to = %new.display(), "settings moved"),
+        Err(e) => warn!("copying {} to {}: {e}", old.display(), new.display()),
+    }
+}
+
+impl Config {
+    /// Load the config, or the defaults if there is none. A file that
+    /// can't be parsed is kept aside as `gui.toml.bad` rather than
+    /// overwritten.
+    pub fn load() -> Self {
+        let Some(p) = path() else {
+            return Self::default();
+        };
+        migrate(&p);
+        let text = match std::fs::read_to_string(&p) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => {
+                warn!("reading {}: {e}", p.display());
+                return Self::default();
+            }
+        };
+        match toml::from_str::<Config>(&text) {
+            Ok(mut c) => {
+                c.limits = c.limits.map(Limits::normalized);
+                c
+            }
+            Err(e) => {
+                warn!("{}: {e}; starting with defaults", p.display());
+                let _ = std::fs::rename(&p, p.with_extension("toml.bad"));
+                Self::default()
+            }
+        }
+    }
+
+    /// Write atomically (temporary file, then rename).
+    pub fn save(&self) -> Result<()> {
+        let p = path().context("no config directory")?;
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = p.with_extension("toml.tmp");
+        std::fs::write(&tmp, toml::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, &p).with_context(|| format!("writing {}", p.display()))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenes::{Entry, Field};
+
+    #[test]
+    fn round_trip_and_defaults() {
+        let c = Config {
+            limits: Some(Limits {
+                floor_db: -60.0,
+                ceiling_db: -7.5,
+            }),
+            scenes: vec![Scene {
+                name: "Desk".into(),
+                entries: vec![Entry {
+                    field: Field::Input,
+                    value: 0,
+                }],
+            }],
+            ..Config::default()
+        };
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
+        let empty: Config = toml::from_str("").unwrap();
+        assert!(!empty.prefs.hold_os_volume, "hold must default to off");
+        assert!(empty.prefs.volume_keys);
+        assert!(empty.prefs.autostart, "autostart defaults to on");
+        assert!(empty.prefs.auto_update, "updates default to on");
+        // A config written before these settings existed gets them on.
+        let old: Config = toml::from_str("[prefs]\nvolume_keys = false\n").unwrap();
+        assert!(old.prefs.autostart && old.prefs.auto_update);
+        assert!(!old.prefs.volume_keys);
+        assert_eq!(empty.limits, None);
+    }
+}

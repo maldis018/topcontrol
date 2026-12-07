@@ -1,0 +1,4 @@
+[alias]
+# Local checks run at the end of every milestone.
+lint = "clippy --workspace --all-targets -- -D warnings"
+check-all = "fmt --all --check"

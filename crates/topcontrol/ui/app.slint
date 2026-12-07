@@ -1,0 +1,1034 @@
+// Top Control desktop GUI: main window, Settings window and the scene dialog.
+// All state lives in the `Dac` global; Rust sets it and handles the
+// callbacks. Each window has its own copy of the global, so Rust pushes
+// every update to each window.
+
+import { Button, ComboBox, CheckBox, GroupBox, LineEdit, Palette, ScrollView, Slider, Switch, AboutSlint } from "std-widgets.slint";
+
+// Re-exported so Rust (the offscreen snapshot tool) can pick light or dark.
+export { Palette }
+
+export struct Choice {
+    label: string,
+    enabled: bool,
+}
+
+export global Dac {
+    // Connection and status
+    in property <bool> connected;
+    in property <bool> powered: true;
+    in property <string> status: "Looking for the E50 II…";
+    in property <string> note;
+    in property <bool> note-is-error;
+
+    // Volume (dB, 0 to -99)
+    // Confirmed level, from the DAC.
+    in property <float> volume-db: -99;
+    // A volume write in flight (device thread).
+    in property <bool> volume-has-target;
+    in property <float> volume-target-db;
+    // Slider requests: the UI numbers each one (volume-sent) and the device
+    // thread reports the highest it has handled (volume-ack). Until then,
+    // and while dragging, the window shows the requested level, so the
+    // number and the thumb don't jump back to older levels mid-drag.
+    in property <int> volume-ack;
+    in-out property <int> volume-sent;
+    in-out property <float> volume-request;
+    in-out property <bool> volume-dragging;
+    out property <float> volume-shown: (volume-dragging || volume-sent > volume-ack) ? volume-request : (volume-has-target ? volume-target-db : volume-db);
+    out property <bool> volume-outside: connected && (volume-shown > ceiling-db + 0.01 || volume-shown < floor-db - 0.01);
+    out property <string> volume-text: connected ? volume-shown.to-fixed(1) + " dB" : "--";
+    in property <bool> muted;
+    in-out property <float> ceiling-db: -20;
+    in-out property <float> floor-db: -60;
+    in property <bool> volume-fixed;
+
+    // Right column
+    in property <[Choice]> inputs: [{label: "USB", enabled: true}, {label: "Optical", enabled: true}, {label: "Coaxial", enabled: true}, {label: "Bluetooth", enabled: true}];
+    in property <int> input;
+    in property <[Choice]> outputs: [{label: "RCA", enabled: true}, {label: "TRS", enabled: true}, {label: "Both", enabled: true}];
+    in property <int> output;
+    in property <[Choice]> peqs: [{label: "Off", enabled: true}, {label: "EQ1", enabled: true}, {label: "EQ2", enabled: true}, {label: "EQ3", enabled: true}];
+    // 0 = off, 1..=3 = EQ1 to EQ3
+    in property <int> peq;
+    // Filters: names of the filters the DAC offers, the raw value of each
+    // entry, and the entry the DAC is set to (-1 if none).
+    in property <[string]> pcm-filters: ["F-1: Sharp Roll-Off", "F-2: Slow Roll-Off", "F-3: SD Sharp Roll-Off", "F-4: SD Slow Roll-Off", "F-5: Super Slow Roll-Off", "F-6: LD Short Delay"];
+    in property <[int]> pcm-filter-values: [0, 1, 2, 3, 4, 5];
+    in-out property <int> pcm-filter;
+    in property <[string]> dsd-filters: ["F-1: 37kHz", "F-2: 65kHz"];
+    in property <[int]> dsd-filter-values: [0, 1];
+    in-out property <int> dsd-filter;
+    // High output level fixes the DSD filter to F-1 (as TOPPING Home does).
+    in property <bool> dsd-filter-locked;
+    in-out property <float> balance-db;
+    in-out property <bool> polarity-reversed;
+    in property <[Choice]> brightnesses: [{label: "1", enabled: true}, {label: "2", enabled: true}, {label: "3", enabled: true}];
+    in property <int> brightness;
+
+    // Settings window: DAC
+    in property <int> decode-mode;
+    in property <int> output-level;
+    in-out property <int> auto-off-index;
+    in-out property <int> dim-index;
+
+    // Settings window: app preferences
+    in-out property <bool> keys-enabled: true;
+    in-out property <int> key-step-index;
+    in-out property <bool> hold-enabled;
+    in-out property <bool> autostart-enabled: true;
+    in-out property <bool> update-enabled: true;
+    in property <string> autostart-status;
+    in property <string> update-status;
+    in property <string> keys-status;
+    in property <string> audio-status;
+    // What this platform supports (set from Rust). Volume keys and the OS
+    // volume hold need the Linux desktop integration. Autostart is on Linux,
+    // macOS and Windows; updates wherever a release asset exists for this
+    // build (`update::asset_name`).
+    in property <bool> desktop-integration: true;
+    in property <bool> autostart-supported: true;
+    in property <bool> updates-supported: true;
+
+    // Scenes
+    in property <[string]> scenes;
+
+    callback step(int);
+    callback set-volume(float, int);
+    callback toggle-mute();
+    callback toggle-power();
+    callback limits-changed(float, float);
+    callback set(string, int);
+    callback set-balance(float);
+    callback prefs-changed();
+    callback check-updates();
+    callback apply-scene(int);
+    callback delete-scene(int);
+    callback open-scene-dialog();
+    callback open-settings();
+}
+
+component Segmented {
+    in property <[Choice]> choices;
+    in property <int> selected: -1;
+    in property <bool> enabled: true;
+    callback pick(int);
+    HorizontalLayout {
+        spacing: 4px;
+        for c[i] in root.choices: Button {
+            text: c.label;
+            primary: i == root.selected;
+            enabled: root.enabled && c.enabled;
+            clicked => {
+                root.pick(i);
+            }
+        }
+    }
+}
+
+component Row {
+    in property <string> label;
+    in property <length> label-width: 84px;
+    HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.label;
+            width: root.label-width;
+            vertical-alignment: center;
+            color: Palette.foreground;
+        }
+        @children
+    }
+}
+
+// Shared geometry for the ruler and the slider: 0 dB at the top, -99 dB at
+// the bottom, linear in dB.
+global Scale {
+    out property <length> pad: 10px;
+    public pure function y-of(db: float, h: length) -> length {
+        return (-db / 99) * (h - 2 * self.pad) + self.pad;
+    }
+    public pure function db-of(y: length, h: length) -> float {
+        return max(-99, min(0, -((y - self.pad) / (h - 2 * self.pad)) * 99));
+    }
+}
+
+global Colors {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> warning: dark ? #f2b84b : #a85d00;
+    out property <color> danger: dark ? #ff6b6b : #c42b1c;
+    out property <color> track: dark ? #3a3a3a : #d6d6d6;
+    out property <color> tick: dark ? #8a8a8a : #707070;
+}
+
+// Full-range ruler with the ceiling (top) and floor (bottom) markers.
+component Ruler {
+    in property <float> value;
+    in property <bool> outside;
+    in-out property <float> ceiling;
+    in-out property <float> floor;
+    callback committed(float, float);
+    width: 74px;
+    min-height: 200px;
+    vertical-stretch: 1;
+
+    // Track
+    Rectangle {
+        x: 40px;
+        y: Scale.pad;
+        width: 4px;
+        height: root.height - 2 * Scale.pad;
+        background: Colors.track;
+        border-radius: 2px;
+    }
+    // Floor..ceiling band
+    Rectangle {
+        x: 40px;
+        y: Scale.y-of(root.ceiling, root.height);
+        width: 4px;
+        height: Scale.y-of(root.floor, root.height) - Scale.y-of(root.ceiling, root.height);
+        background: Palette.accent-background;
+        border-radius: 2px;
+    }
+    // Ticks every 10 dB
+    for t in [0, -10, -20, -30, -40, -50, -60, -70, -80, -90, -99]: Rectangle {
+        y: Scale.y-of(t, root.height);
+        height: 0px;
+        Rectangle {
+            x: 30px;
+            y: -0.5px;
+            width: 8px;
+            height: 1px;
+            background: Colors.tick;
+        }
+        Text {
+            x: 0px;
+            y: -7px;
+            width: 27px;
+            height: 14px;
+            text: t;
+            font-size: 10px;
+            horizontal-alignment: right;
+            color: Colors.tick;
+        }
+    }
+    // Current value
+    Rectangle {
+        x: 34px;
+        y: Scale.y-of(root.value, root.height) - 1px;
+        width: 16px;
+        height: 2px;
+        background: root.outside ? Colors.warning : Palette.foreground;
+    }
+    // Ceiling marker
+    ceil-ta := TouchArea {
+        x: 44px;
+        y: Scale.y-of(root.ceiling, root.height) - 9px;
+        width: 30px;
+        height: 18px;
+        mouse-cursor: ns-resize;
+        moved => {
+            if self.pressed {
+                root.ceiling = max(root.floor + 1, round(Scale.db-of(self.y + self.mouse-y, root.height) * 2) / 2);
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                root.committed(root.floor, root.ceiling);
+            }
+        }
+        Path {
+            x: 0px;
+            y: 3px;
+            width: 12px;
+            height: 12px;
+            commands: "M 0 6 L 12 0 L 12 12 Z";
+            fill: ceil-ta.pressed || ceil-ta.has-hover ? Palette.accent-background.brighter(20%) : Palette.accent-background;
+        }
+        Text {
+            x: 13px;
+            y: 2px;
+            text: root.ceiling;
+            font-size: 10px;
+            color: Palette.foreground;
+        }
+    }
+    // Floor marker
+    floor-ta := TouchArea {
+        x: 44px;
+        y: Scale.y-of(root.floor, root.height) - 9px;
+        width: 30px;
+        height: 18px;
+        mouse-cursor: ns-resize;
+        moved => {
+            if self.pressed {
+                root.floor = min(root.ceiling - 1, round(Scale.db-of(self.y + self.mouse-y, root.height) * 2) / 2);
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                root.committed(root.floor, root.ceiling);
+            }
+        }
+        Path {
+            x: 0px;
+            y: 3px;
+            width: 12px;
+            height: 12px;
+            commands: "M 0 6 L 12 0 L 12 12 Z";
+            fill: floor-ta.pressed || floor-ta.has-hover ? Colors.tick.brighter(20%) : Colors.tick;
+        }
+        Text {
+            x: 13px;
+            y: 2px;
+            text: root.floor;
+            font-size: 10px;
+            color: Palette.foreground;
+        }
+    }
+}
+
+// Vertical slider spanning floor (bottom) to ceiling (top).
+component VolumeSlider {
+    in property <float> value;
+    in property <float> floor;
+    in property <float> ceiling;
+    in property <bool> outside;
+    in property <bool> enabled: true;
+    callback set(float);
+    callback step(int);
+    callback dragging(bool);
+    width: 44px;
+    min-height: 200px;
+    vertical-stretch: 1;
+    property <float> shown: ta.pressed ? root.drag : max(root.floor, min(root.ceiling, root.value));
+    property <float> drag;
+    // Snap to the DAC's scale: 0.5 dB steps down to -50 dB, 1 dB below.
+    pure function snap(db: float) -> float {
+        return db >= -50 ? round(db * 2) / 2 : round(db);
+    }
+    function moved-to(y: length) {
+        let db = root.snap(root.db-of(y));
+        if db != root.drag {
+            root.drag = db;
+            root.set(db);
+        }
+    }
+    property <length> track-h: root.height - 2 * Scale.pad;
+    pure function y-of(db: float) -> length {
+        return Scale.pad + (root.ceiling - db) / max(0.5, root.ceiling - root.floor) * root.track-h;
+    }
+    pure function db-of(y: length) -> float {
+        return max(root.floor, min(root.ceiling, root.ceiling - (y - Scale.pad) / root.track-h * (root.ceiling - root.floor)));
+    }
+
+    Rectangle {
+        x: (root.width - 6px) / 2;
+        y: Scale.pad;
+        width: 6px;
+        height: root.track-h;
+        border-radius: 3px;
+        background: Colors.track;
+    }
+    Rectangle {
+        x: (root.width - 6px) / 2;
+        y: root.y-of(root.shown);
+        width: 6px;
+        height: root.track-h + Scale.pad - root.y-of(root.shown);
+        border-radius: 3px;
+        background: root.enabled ? Palette.accent-background : Colors.tick;
+    }
+    Rectangle {
+        x: (root.width - 26px) / 2;
+        y: root.y-of(root.shown) - 9px;
+        width: 26px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.outside ? Colors.warning : (root.enabled ? Palette.accent-background : Colors.tick);
+        border-width: fs.has-focus ? 2px : 0px;
+        border-color: Palette.foreground;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                fs.focus();
+                root.drag = root.snap(root.db-of(self.mouse-y));
+                root.set(root.drag);
+            }
+        }
+        // Follows `pressed`, so a lost pointer grab also ends the drag.
+        changed pressed => {
+            root.dragging(self.pressed);
+        }
+        moved => {
+            if self.pressed {
+                root.moved-to(self.mouse-y);
+            }
+        }
+        scroll-event(e) => {
+            if e.delta-y > 0 {
+                root.step(1);
+            } else if e.delta-y < 0 {
+                root.step(-1);
+            }
+            accept
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.UpArrow || e.text == Key.RightArrow {
+                root.step(1);
+                return accept;
+            }
+            if e.text == Key.DownArrow || e.text == Key.LeftArrow {
+                root.step(-1);
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component LeftColumn {
+    VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: Dac.volume-text;
+                    font-size: 34px;
+                    font-weight: 600;
+                    color: !Dac.connected ? Colors.tick : (Dac.volume-outside ? Colors.warning : Palette.foreground);
+                }
+                Text {
+                    text: !Dac.connected ? "not connected" : (!Dac.powered ? "standby" : (Dac.muted ? "muted" : (Dac.volume-outside ? "outside your limits" : (Dac.volume-fixed ? "DAC mode: fixed level" : " "))));
+                    color: Dac.muted || Dac.volume-outside || !Dac.powered ? Colors.warning : Colors.tick;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                Button {
+                    text: Dac.muted ? "Unmute" : "Mute";
+                    primary: Dac.muted;
+                    enabled: Dac.connected;
+                    clicked => {
+                        Dac.toggle-mute();
+                    }
+                }
+                Button {
+                    text: Dac.powered ? "Standby" : "Wake";
+                    enabled: Dac.connected;
+                    clicked => {
+                        Dac.toggle-power();
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            min-height: 220px;
+            vertical-stretch: 1;
+            alignment: center;
+            Ruler {
+                value: Dac.volume-shown;
+                outside: Dac.volume-outside;
+                ceiling <=> Dac.ceiling-db;
+                floor <=> Dac.floor-db;
+                committed(f, c) => {
+                    Dac.limits-changed(f, c);
+                }
+            }
+            VolumeSlider {
+                value: Dac.volume-shown;
+                floor: Dac.floor-db;
+                ceiling: Dac.ceiling-db;
+                outside: Dac.volume-outside;
+                enabled: Dac.connected && Dac.powered && !Dac.volume-fixed;
+                set(db) => {
+                    Dac.volume-sent += 1;
+                    Dac.volume-request = db;
+                    Dac.set-volume(db, Dac.volume-sent);
+                }
+                dragging(on) => {
+                    Dac.volume-dragging = on;
+                }
+                step(n) => {
+                    Dac.step(n);
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                Button {
+                    text: "+";
+                    enabled: Dac.connected && !Dac.volume-fixed;
+                    clicked => {
+                        Dac.step(1);
+                    }
+                }
+                Button {
+                    text: "−";
+                    enabled: Dac.connected && !Dac.volume-fixed;
+                    clicked => {
+                        Dac.step(-1);
+                    }
+                }
+            }
+        }
+        GroupBox {
+            title: "Scenes";
+            VerticalLayout {
+                spacing: 4px;
+                if Dac.scenes.length == 0: Text {
+                    text: "No scenes yet.";
+                    color: Colors.tick;
+                }
+                for name[i] in Dac.scenes: HorizontalLayout {
+                    spacing: 4px;
+                    Button {
+                        text: name;
+                        horizontal-stretch: 1;
+                        enabled: Dac.connected;
+                        clicked => {
+                            Dac.apply-scene(i);
+                        }
+                    }
+                    Button {
+                        text: "Delete";
+                        clicked => {
+                            Dac.delete-scene(i);
+                        }
+                    }
+                }
+                Button {
+                    text: "Save as scene…";
+                    enabled: Dac.connected;
+                    clicked => {
+                        Dac.open-scene-dialog();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component RightColumn {
+    property <bool> on: Dac.connected && Dac.powered;
+    VerticalLayout {
+        spacing: 10px;
+        GroupBox {
+            title: "Input";
+            Segmented {
+                choices: Dac.inputs;
+                selected: Dac.input;
+                enabled: root.on;
+                pick(i) => {
+                    Dac.set("input", i);
+                }
+            }
+        }
+        GroupBox {
+            title: "Output";
+            Segmented {
+                choices: Dac.outputs;
+                selected: Dac.output;
+                enabled: root.on;
+                pick(i) => {
+                    Dac.set("output", i);
+                }
+            }
+        }
+        GroupBox {
+            title: "Sound";
+            VerticalLayout {
+                spacing: 8px;
+                Row {
+                    label: "PEQ";
+                    Segmented {
+                        choices: Dac.peqs;
+                        selected: Dac.peq;
+                        enabled: root.on;
+                        pick(i) => {
+                            Dac.set("peq", i);
+                        }
+                    }
+                }
+                Row {
+                    label: "PCM filter";
+                    ComboBox {
+                        model: Dac.pcm-filters;
+                        current-index <=> Dac.pcm-filter;
+                        enabled: root.on;
+                        selected => {
+                            Dac.set("pcm-filter", Dac.pcm-filter-values[self.current-index]);
+                        }
+                    }
+                }
+                Row {
+                    label: "DSD filter";
+                    ComboBox {
+                        model: Dac.dsd-filters;
+                        current-index <=> Dac.dsd-filter;
+                        enabled: root.on && !Dac.dsd-filter-locked;
+                        selected => {
+                            Dac.set("dsd-filter", Dac.dsd-filter-values[self.current-index]);
+                        }
+                    }
+                }
+                if Dac.dsd-filter-locked: Text {
+                    text: "High output level is fixed to DSD F-1; switch to Low to choose a filter.";
+                    wrap: word-wrap;
+                    color: Colors.tick;
+                }
+                Row {
+                    label: "Balance";
+                    Slider {
+                        min-width: 140px;
+                        horizontal-stretch: 1;
+                        minimum: -9.5;
+                        maximum: 9.5;
+                        step: 0.5;
+                        value <=> Dac.balance-db;
+                        enabled: root.on;
+                        released(v) => {
+                            Dac.set-balance(v);
+                        }
+                    }
+                    Text {
+                        width: 56px;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        text: Dac.balance-db == 0 ? "center" : (Dac.balance-db < 0 ? "L " + (-round(Dac.balance-db * 2) / 2) : "R " + round(Dac.balance-db * 2) / 2) + (Dac.balance-db == 0 ? "" : " dB");
+                        color: Palette.foreground;
+                    }
+                    Button {
+                        text: "Center";
+                        enabled: root.on && Dac.balance-db != 0;
+                        clicked => {
+                            Dac.set-balance(0);
+                        }
+                    }
+                }
+                Row {
+                    label: "Polarity";
+                    Switch {
+                        text: Dac.polarity-reversed ? "Reversed" : "Normal";
+                        checked <=> Dac.polarity-reversed;
+                        enabled: root.on;
+                        toggled => {
+                            Dac.set("polarity", self.checked ? 1 : 0);
+                        }
+                    }
+                }
+            }
+        }
+        GroupBox {
+            title: "Display";
+            Row {
+                label: "Brightness";
+                Segmented {
+                    choices: Dac.brightnesses;
+                    selected: Dac.brightness;
+                    enabled: root.on;
+                    pick(i) => {
+                        Dac.set("brightness", i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Top Control";
+    icon: @image-url("../../../assets/icon.svg");
+    preferred-width: 720px;
+    preferred-height: 480px;
+    min-width: 340px;
+    min-height: 320px;
+    background: Palette.background;
+    property <bool> wide: self.width >= 640px;
+    // Fired on every size change; Rust saves the size once it settles, so
+    // an exit that skips the normal shutdown (Cmd-Q on macOS) keeps it.
+    callback resized();
+    changed width => {
+        root.resized();
+    }
+    changed height => {
+        root.resized();
+    }
+
+    VerticalLayout {
+        // Header
+        Rectangle {
+            background: Palette.alternate-background;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 5px;
+                    background: !Dac.connected ? Colors.danger : (!Dac.powered ? Colors.warning : #3fae4a);
+                }
+                Text {
+                    text: Dac.status;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    color: Palette.foreground;
+                }
+                Button {
+                    // An SVG, not a "⚙" glyph: no default font on Windows has
+                    // U+2699, so it rendered as an empty box there.
+                    icon: @image-url("icons/settings.svg");
+                    colorize-icon: true;
+                    text: "Settings";
+                    clicked => {
+                        Dac.open-settings();
+                    }
+                }
+            }
+        }
+        if Dac.note != "": Rectangle {
+            background: Dac.note-is-error ? Colors.danger.with-alpha(0.18) : Colors.warning.with-alpha(0.16);
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                Text {
+                    text: Dac.note;
+                    wrap: word-wrap;
+                    color: Palette.foreground;
+                }
+            }
+        }
+        sv := ScrollView {
+            content-width: sv.visible-width;
+            content-height: max(sv.visible-height, body.preferred-height);
+            body := HorizontalLayout {
+                width: sv.visible-width;
+                height: max(sv.visible-height, self.preferred-height);
+                alignment: center;
+                padding: 12px;
+                if root.wide: HorizontalLayout {
+                    spacing: 16px;
+                    max-width: 1040px;
+                    horizontal-stretch: 1;
+                    LeftColumn {
+                        min-width: 280px;
+                        horizontal-stretch: 1;
+                    }
+                    RightColumn {
+                        min-width: 320px;
+                        horizontal-stretch: 2;
+                    }
+                }
+                if !root.wide: VerticalLayout {
+                    spacing: 16px;
+                    horizontal-stretch: 1;
+                    LeftColumn {
+                        min-height: 420px;
+                    }
+                    RightColumn { }
+                }
+            }
+        }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "Top Control settings";
+    icon: @image-url("../../../assets/icon.svg");
+    // Set from Rust (CARGO_PKG_VERSION).
+    in property <string> version;
+    preferred-width: 520px;
+    preferred-height: 600px;
+    min-width: 340px;
+    min-height: 300px;
+    background: Palette.background;
+    property <bool> on: Dac.connected && Dac.powered;
+    callback close-requested();
+
+    VerticalLayout {
+        sv := ScrollView {
+            content-width: sv.visible-width;
+            content-height: max(sv.visible-height, body.preferred-height);
+            body := VerticalLayout {
+                width: sv.visible-width;
+                padding: 14px;
+                spacing: 12px;
+                GroupBox {
+                    title: "DAC";
+                    VerticalLayout {
+                        spacing: 8px;
+                        Row {
+                            label: "Mode";
+                            label-width: 110px;
+                            Segmented {
+                                choices: [{label: "Preamp", enabled: true}, {label: "DAC (fixed)", enabled: true}];
+                                selected: Dac.decode-mode;
+                                enabled: root.on;
+                                pick(i) => {
+                                    Dac.set("decode-mode", i);
+                                }
+                            }
+                        }
+                        Row {
+                            label: "Output level";
+                            label-width: 110px;
+                            Segmented {
+                                choices: [{label: "Low", enabled: true}, {label: "High", enabled: true}];
+                                selected: Dac.output-level;
+                                enabled: root.on;
+                                pick(i) => {
+                                    Dac.set("output-level", i);
+                                }
+                            }
+                        }
+                        Text {
+                            text: "DAC mode and the high output level are louder, so the DAC must be muted before you switch to them.";
+                            wrap: word-wrap;
+                            font-size: 11px;
+                            color: Colors.tick;
+                        }
+                        Row {
+                            label: "Auto power-off";
+                            label-width: 110px;
+                            ComboBox {
+                                model: ["Never", "1 min", "5 min", "10 min"];
+                                current-index <=> Dac.auto-off-index;
+                                enabled: root.on;
+                                selected => {
+                                    Dac.set("auto-off", self.current-index);
+                                }
+                            }
+                        }
+                        Row {
+                            label: "Dim screen";
+                            label-width: 110px;
+                            ComboBox {
+                                model: ["Never", "after 5 s", "after 10 s", "after 30 s", "after 60 s"];
+                                current-index <=> Dac.dim-index;
+                                enabled: root.on;
+                                selected => {
+                                    Dac.set("dim", self.current-index);
+                                }
+                            }
+                        }
+                    }
+                }
+                GroupBox {
+                    title: "App";
+                    VerticalLayout {
+                        spacing: 8px;
+                        if Dac.desktop-integration: VerticalLayout {
+                            spacing: 8px;
+                            Switch {
+                                text: "Volume keys control the DAC while the E50 II is the default output";
+                                checked <=> Dac.keys-enabled;
+                                toggled => {
+                                    Dac.prefs-changed();
+                                }
+                            }
+                            Row {
+                                label: "Key and scroll step";
+                                label-width: 130px;
+                                ComboBox {
+                                    model: ["1 step (0.5 dB, 1 dB below -50)", "2 steps (1 dB, 2 dB below -50)"];
+                                    current-index <=> Dac.key-step-index;
+                                    selected => {
+                                        Dac.prefs-changed();
+                                    }
+                                }
+                            }
+                            Text {
+                                text: Dac.keys-status;
+                                font-size: 11px;
+                                color: Colors.tick;
+                            }
+                            Switch {
+                                text: "Hold the E50 II's OS volume at 100%";
+                                checked <=> Dac.hold-enabled;
+                                toggled => {
+                                    Dac.prefs-changed();
+                                }
+                            }
+                            Text {
+                                text: "Off by default. Before raising the OS volume, the app first lowers the DAC by at least the same amount, so the level never jumps. If it can't, it leaves the OS volume alone.";
+                                wrap: word-wrap;
+                                font-size: 11px;
+                                color: Colors.tick;
+                            }
+                            Text {
+                                text: Dac.audio-status;
+                                wrap: word-wrap;
+                                font-size: 11px;
+                                color: Colors.tick;
+                            }
+                        }
+                        if Dac.autostart-supported: Switch {
+                            text: "Start at login (in the tray)";
+                            checked <=> Dac.autostart-enabled;
+                            toggled => {
+                                Dac.prefs-changed();
+                            }
+                        }
+                        if Dac.autostart-status != "": Text {
+                            text: Dac.autostart-status;
+                            wrap: word-wrap;
+                            font-size: 11px;
+                            color: Colors.tick;
+                        }
+                        if Dac.updates-supported: Switch {
+                            text: "Install updates automatically";
+                            checked <=> Dac.update-enabled;
+                            toggled => {
+                                Dac.prefs-changed();
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: Dac.update-status != "" ? Dac.update-status : "Checks GitHub Releases at startup and once a day. Downloads are verified before they replace the app.";
+                                wrap: word-wrap;
+                                font-size: 11px;
+                                color: Colors.tick;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if Dac.updates-supported: Button {
+                                text: "Check now";
+                                clicked => {
+                                    Dac.check-updates();
+                                }
+                            }
+                        }
+                    }
+                }
+                GroupBox {
+                    title: "About";
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Top Control \{root.version}: an unofficial app for TOPPING DACs. MIT OR Apache-2.0.";
+                            color: Palette.foreground;
+                        }
+                        AboutSlint {
+                            max-height: 120px;
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding: 10px;
+            alignment: end;
+            Button {
+                text: "Close";
+                clicked => {
+                    root.close-requested();
+                }
+            }
+        }
+    }
+}
+
+export component SceneDialog inherits Window {
+    title: "Save as scene";
+    icon: @image-url("../../../assets/icon.svg");
+    preferred-width: 380px;
+    min-width: 300px;
+    background: Palette.background;
+    in-out property <string> name;
+    in-out property <bool> volume: true;
+    in-out property <bool> input: true;
+    in-out property <bool> output: true;
+    in-out property <bool> peq: true;
+    in-out property <bool> filters: true;
+    in-out property <bool> balance: true;
+    in-out property <bool> polarity: true;
+    in-out property <bool> brightness: false;
+    in property <string> summary;
+    callback save();
+    callback cancel();
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Text {
+            text: "Store the current value of the ticked settings:";
+            color: Palette.foreground;
+        }
+        LineEdit {
+            placeholder-text: "Scene name";
+            text <=> root.name;
+        }
+        CheckBox {
+            text: "Volume";
+            checked <=> root.volume;
+        }
+        CheckBox {
+            text: "Input";
+            checked <=> root.input;
+        }
+        CheckBox {
+            text: "Output";
+            checked <=> root.output;
+        }
+        CheckBox {
+            text: "PEQ preset";
+            checked <=> root.peq;
+        }
+        CheckBox {
+            text: "PCM and DSD filters";
+            checked <=> root.filters;
+        }
+        CheckBox {
+            text: "Balance";
+            checked <=> root.balance;
+        }
+        CheckBox {
+            text: "Polarity";
+            checked <=> root.polarity;
+        }
+        CheckBox {
+            text: "Display brightness";
+            checked <=> root.brightness;
+        }
+        Text {
+            text: root.summary;
+            wrap: word-wrap;
+            font-size: 11px;
+            color: Colors.tick;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "Cancel";
+                clicked => {
+                    root.cancel();
+                }
+            }
+            Button {
+                text: "Save";
+                primary: true;
+                enabled: root.name != "";
+                clicked => {
+                    root.save();
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,254 @@
+name: Release
+
+# On a v* tag: build topctl and the Top Control GUI for Linux, Windows and
+# macOS, write a SHA-256 file per asset (and SHA256SUMS), sign each asset
+# and SHA256SUMS twice, and attach everything to a draft release. The macOS
+# GUI ships as a zip of Top Control.app (packed with `ditto -c -k
+# --keepParent`), since the updater replaces the whole bundle. The bundle is
+# signed with the Developer ID certificate (hardened runtime), notarized and
+# stapled; a tag build fails if any of the MACOS_CERT_P12,
+# MACOS_CERT_PASSWORD, MACOS_TEAM_ID, NOTARY_KEY_P8, NOTARY_KEY_ID or
+# NOTARY_ISSUER_ID secrets is missing, and a manual run without them builds
+# an ad-hoc signed bundle with a warning.
+# Publishing the draft is a manual step.
+#
+# Signatures (the updater requires both):
+# - Ed25519, `<file>.minisig`, with Ubuntu's minisign and the
+#   MINISIGN_SECRET_KEY secret.
+# - SLH-DSA-SHA2-128s (post-quantum), `<file>.minisig2`, with the official
+#   minisign 2.0.0 Linux binary (pinned by SHA-256 and checked against its
+#   author's Ed25519 key) and the MINISIGN2_SECRET_KEY secret.
+# Both use the same trusted comment, "<tag> <file>". Every signature is then
+# verified against the public keys built into update.rs, so a secret that
+# doesn't match them fails the build. A tag build fails if either secret is
+# missing; a manual (workflow_dispatch) run skips minisign signing with a
+# warning when they are.
+#
+# Asset names and the trusted comment are part of the updater's contract
+# (update::asset_name in crates/topcontrol/src/update.rs):
+# topcontrol-linux-x86_64, topcontrol-windows-x86_64.exe and
+# topcontrol-macos-aarch64.app.zip, each with .sha256, .minisig and .minisig2
+# next to it, signed with the trusted comment "v<version> <asset>". CI checks
+# they still match.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: linux x86_64, os: ubuntu-latest, packages: "-p topctl -p topcontrol", suffix: linux-x86_64, exe: "" }
+          - { name: windows x86_64, os: windows-latest, packages: "-p topctl -p topcontrol", suffix: windows-x86_64, exe: ".exe" }
+          - { name: macos arm64, os: macos-latest, packages: "-p topctl -p topcontrol", suffix: macos-aarch64, exe: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: GUI build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev
+      - name: version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          have="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if [[ "${want}" != "${have}" ]]; then
+            echo "tag ${GITHUB_REF_NAME} but the workspace version is ${have}" >&2
+            exit 1
+          fi
+      - name: test
+        run: cargo test --workspace --locked
+      - name: build
+        run: cargo build --release --locked ${{ matrix.packages }}
+      # macOS: put the Developer ID identity in a throwaway keychain (with
+      # Apple's Developer ID G2 intermediate, pinned by SHA-256) and the
+      # notarization key in a file, for make-app.sh and notarize.sh.
+      - name: macOS signing identity
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          DEVID_G2_URL: https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          DEVID_G2_SHA256: f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for v in MACOS_CERT_P12 MACOS_CERT_PASSWORD MACOS_TEAM_ID NOTARY_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            [[ -n "${!v}" ]] || missing+=("$v")
+          done
+          if (( ${#missing[@]} > 0 )); then
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "::error::${missing[*]} not set; a tagged release must be signed and notarized"
+              exit 1
+            fi
+            echo "::warning::${missing[*]} not set; this manual build is ad-hoc signed and not notarized"
+            exit 0
+          fi
+          kc="${RUNNER_TEMP}/signing.keychain-db"
+          kcpass="$(openssl rand -hex 24)"
+          security create-keychain -p "${kcpass}" "${kc}"
+          security set-keychain-settings -lut 21600 "${kc}"
+          security unlock-keychain -p "${kcpass}" "${kc}"
+          (umask 077
+           printf '%s' "${MACOS_CERT_P12}" | base64 --decode > "${RUNNER_TEMP}/cert.p12"
+           printf '%s' "${NOTARY_KEY_P8}" | base64 --decode > "${RUNNER_TEMP}/notary.p8")
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/devid-g2.cer" "${DEVID_G2_URL}"
+          echo "${DEVID_G2_SHA256}  ${RUNNER_TEMP}/devid-g2.cer" | shasum -a 256 -c -
+          security import "${RUNNER_TEMP}/devid-g2.cer" -k "${kc}"
+          security import "${RUNNER_TEMP}/cert.p12" -k "${kc}" -P "${MACOS_CERT_PASSWORD}" -T /usr/bin/codesign
+          rm -f "${RUNNER_TEMP}/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${kcpass}" "${kc}" >/dev/null
+          security list-keychains -d user -s "${kc}" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "${kc}" |
+            awk -v team="(${MACOS_TEAM_ID})" 'index($0, "Developer ID Application:") && index($0, team) { print $2; exit }')"
+          [[ -n "${identity}" ]] || { echo "::error::no Developer ID Application identity for team ${MACOS_TEAM_ID}"; exit 1; }
+          {
+            echo "TOPCONTROL_SIGN_IDENTITY=${identity}"
+            echo "NOTARY_KEY_P8=${RUNNER_TEMP}/notary.p8"
+            echo "NOTARY_KEY_ID=${NOTARY_KEY_ID}"
+            echo "NOTARY_ISSUER_ID=${NOTARY_ISSUER_ID}"
+          } >> "${GITHUB_ENV}"
+      - name: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist
+          cp "target/release/topctl${{ matrix.exe }}" "dist/topctl-${{ matrix.suffix }}${{ matrix.exe }}"
+          # The app, under the names update::asset_name looks for.
+          case "${{ runner.os }}" in
+            Linux) cp target/release/topcontrol dist/topcontrol-linux-x86_64 ;;
+            Windows) cp target/release/topcontrol.exe dist/topcontrol-windows-x86_64.exe ;;
+            macOS)
+              packaging/macos/make-app.sh --no-build
+              if [[ -n "${TOPCONTROL_SIGN_IDENTITY:-}" ]]; then
+                packaging/macos/notarize.sh "target/release/Top Control.app"
+              fi
+              ditto -c -k --keepParent "target/release/Top Control.app" dist/topcontrol-macos-aarch64.app.zip
+              ;;
+          esac
+          ls -l dist
+      - name: remove the signing keychain
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          security delete-keychain "${RUNNER_TEMP}/signing.keychain-db" 2>/dev/null || true
+          rm -f "${RUNNER_TEMP}/notary.p8" "${RUNNER_TEMP}/cert.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.suffix }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Only for the public keys in update.rs, to check the signatures.
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: checksums
+        working-directory: dist
+        run: |
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+          sha256sum $(ls | grep -v '\.sha256$') > SHA256SUMS
+          cat SHA256SUMS
+      - name: sign
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN2_SECRET_KEY: ${{ secrets.MINISIGN2_SECRET_KEY }}
+          # minisign 2.0.0, for SLH-DSA signing. Its tarball is pinned by
+          # SHA-256 and also checked with its author's Ed25519 key.
+          MINISIGN2_URL: https://github.com/jedisct1/minisign/releases/download/2.0.0/minisign-2.0.0-linux.tar.gz
+          MINISIGN2_SHA256: 4bd0249e44dd9859f90da0b01eff8b837b34f3986bc77db35310ad370790e14f
+          MINISIGN_AUTHOR_KEY: RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3
+        working-directory: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -n "${MINISIGN_SECRET_KEY}" ]] || missing+=(MINISIGN_SECRET_KEY)
+          [[ -n "${MINISIGN2_SECRET_KEY}" ]] || missing+=(MINISIGN2_SECRET_KEY)
+          if (( ${#missing[@]} > 0 )); then
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "::error::${missing[*]} not set; a tagged release must carry both signatures"
+              exit 1
+            fi
+            echo "::warning::${missing[*]} not set; this manual build is not signed"
+            exit 0
+          fi
+
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
+          m2dir="${RUNNER_TEMP}/minisign2"
+          mkdir -p "${m2dir}"
+          tarball="${m2dir}/minisign-2.0.0-linux.tar.gz"
+          curl -fsSL --retry 3 -o "${tarball}" "${MINISIGN2_URL}"
+          curl -fsSL --retry 3 -o "${tarball}.minisig" "${MINISIGN2_URL}.minisig"
+          echo "${MINISIGN2_SHA256}  ${tarball}" | sha256sum -c -
+          minisign -Vm "${tarball}" -x "${tarball}.minisig" -P "${MINISIGN_AUTHOR_KEY}"
+          # The tarball has macOS ._ entries and extended attributes; tar
+          # warns about them, which is harmless.
+          tar --warning=no-unknown-keyword -xzf "${tarball}" -C "${m2dir}"
+          minisign2="${m2dir}/minisign-linux/x86_64/minisign"
+          "${minisign2}" -v
+
+          key="${RUNNER_TEMP}/minisign.key"
+          key2="${RUNNER_TEMP}/minisign2.key"
+          trap 'rm -f "${key}" "${key2}"' EXIT
+          (umask 077
+           printf '%s\n' "${MINISIGN_SECRET_KEY}" > "${key}"
+           printf '%s\n' "${MINISIGN2_SECRET_KEY}" > "${key2}")
+
+          # The updater requires this exact trusted comment in both
+          # signatures: keep it in step with update::trusted_comment.
+          files=$(ls | grep -vE '\.sha256$')
+          for f in ${files}; do
+            minisign -S -s "${key}" -m "$f" -t "${GITHUB_REF_NAME} $f"
+            "${minisign2}" -S -s "${key2}" -m "$f" -x "$f.minisig2" -t "${GITHUB_REF_NAME} $f"
+          done
+
+          # Check every signature against the keys the app has built in.
+          pk=$(sed -n 's/^ *Some("\(RW[A-Za-z0-9+/=]*\)");$/\1/p' ../src/crates/topcontrol/src/update.rs)
+          pk2=$(sed -n 's/^ *Some("\(U0[A-Za-z0-9+/=]*\)");$/\1/p' ../src/crates/topcontrol/src/update.rs)
+          [[ -n "${pk}" && -n "${pk2}" ]] || { echo "::error::public keys not found in update.rs"; exit 1; }
+          for f in ${files}; do
+            want="${GITHUB_REF_NAME} $f"
+            got=$(minisign -Vm "$f" -x "$f.minisig" -P "${pk}" -Q)
+            [[ "${got}" == "${want}" ]] || { echo "::error::$f.minisig: trusted comment ${got}"; exit 1; }
+            got=$("${minisign2}" -Vm "$f" -x "$f.minisig2" -P "${pk2}" -Q)
+            [[ "${got}" == "${want}" ]] || { echo "::error::$f.minisig2: trusted comment ${got}"; exit 1; }
+          done
+          ls -l
+      - name: draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
+            --title "Top Control ${GITHUB_REF_NAME}" \
+            --notes "See CHANGELOG.md for what's in this release and its known limitations."
