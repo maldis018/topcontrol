@@ -1,14 +1,10 @@
 name: CI
 
-# The repo is private: macOS runner minutes count 10x (Windows 2x) against
-# the free Actions quota. So docs-only changes skip CI, and pull requests
-# and pushes run on Linux only. Windows and macOS run only when started by
-# hand: Actions > CI > Run workflow, or `gh workflow run ci.yml --ref
-# <branch>`. Once the repo is public (free minutes), go back to the full
-# matrix everywhere.
+# Docs-only changes skip CI. Everything else runs on Linux, Windows and
+# macOS.
 on:
   push:
-    branches: [main, macos-app-bundle]
+    branches: [main]
     paths-ignore: ["**.md", "docs/**", "LICENSE-*"]
   pull_request:
     paths-ignore: ["**.md", "docs/**", "LICENSE-*"]
@@ -28,7 +24,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '[{"name":"linux","os":"ubuntu-latest"}]' || '[{"name":"linux","os":"ubuntu-latest"},{"name":"windows","os":"windows-latest"},{"name":"macos","os":"macos-latest"}]') }}
+        include:
+          - { name: linux, os: ubuntu-latest }
+          - { name: windows, os: windows-latest }
+          - { name: macos, os: macos-latest }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
