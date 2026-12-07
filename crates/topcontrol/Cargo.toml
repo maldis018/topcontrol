@@ -56,6 +56,8 @@ resvg = { version = "0.49", default-features = false }
 # registry API; 0.6 shares windows-link, windows-result and windows-strings
 # with what the lockfile already has.
 windows-registry = "0.6"
+# Live accent color: UISettings.ColorValuesChanged (see src/accent.rs).
+windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement"] }
 
 [target.'cfg(unix)'.dependencies]
 # SIGINT, SIGTERM and SIGHUP end the event loop, so every exit saves.
@@ -77,3 +79,6 @@ all = { level = "warn", priority = -1 }
 [dev-dependencies]
 slint = { version = "1.19", features = ["renderer-software", "software-renderer-systemfonts"] }
 png = "0.18"
+# Sets the system accent color in tests/accent.rs and the snapshots. Pinned
+# to Slint's exact version: it reaches into Slint's internals.
+i-slint-backend-testing = "=1.19.1"

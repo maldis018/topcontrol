@@ -153,10 +153,42 @@ global Scale {
     }
 }
 
-global Colors {
+// App colors. `accent` is the highlight and follows the desktop accent color.
+// Slint's Fluent style tints Palette.accent-background with the system
+// accent (XDG portal on Linux, controlAccentColor on macOS, DWM colorization
+// on Windows) and keeps Fluent's own lightness, so it stays readable on light
+// and dark themes. With no accent reported it's Fluent's blue, as before.
+// Exported so Rust can set `system-accent` and tests can read the result.
+export global Colors {
+    // Set from Rust on Windows only (src/accent.rs), so an accent change
+    // shows at once: Slint re-reads it only when light or dark changes.
+    // Transparent means "use the Palette".
+    in property <color> system-accent: transparent;
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> accent: system-accent.alpha > 0 ? root.tint(system-accent) : Palette.accent-background;
     out property <color> warning: dark ? #f2b84b : #a85d00;
     out property <color> danger: dark ? #ff6b6b : #c42b1c;
+    // Hearing-safety cue for a volume outside the markers. Amber, unless
+    // the accent is close to amber and red is further from it. The cue also
+    // changes shape (see VolumeSlider and Ruler), so it never relies on
+    // color alone.
+    out property <bool> accent-like-warning: root.hue-gap(accent, warning) < 40 && root.hue-gap(accent, danger) > root.hue-gap(accent, warning);
+    out property <color> outside: accent-like-warning ? danger : warning;
+
+    // Same rule as Fluent's own accent tint: the accent's hue and chroma at
+    // the lightness of Fluent's default accent for this theme.
+    pure function tint(c: color) -> color {
+        return oklch((dark ? #60CDFF : #005FB8).to-oklch().lightness, c.to-oklch().chroma, c.to-oklch().hue);
+    }
+    // Hue distance in degrees (0 to 180). 180 for a gray, whose hue means
+    // nothing.
+    pure function hue-gap(a: color, b: color) -> float {
+        if a.to-oklch().chroma < 0.04 || b.to-oklch().chroma < 0.04 {
+            return 180;
+        }
+        let d = abs(a.to-oklch().hue - b.to-oklch().hue);
+        return min(d, 360 - d);
+    }
     out property <color> track: dark ? #3a3a3a : #d6d6d6;
     out property <color> tick: dark ? #8a8a8a : #707070;
 }
@@ -187,7 +219,7 @@ component Ruler {
         y: Scale.y-of(root.ceiling, root.height);
         width: 4px;
         height: Scale.y-of(root.floor, root.height) - Scale.y-of(root.ceiling, root.height);
-        background: Palette.accent-background;
+        background: Colors.accent;
         border-radius: 2px;
     }
     // Ticks every 10 dB
@@ -212,13 +244,13 @@ component Ruler {
             color: Colors.tick;
         }
     }
-    // Current value
+    // Current value: thicker when outside the markers.
     Rectangle {
         x: 34px;
-        y: Scale.y-of(root.value, root.height) - 1px;
+        y: Scale.y-of(root.value, root.height) - self.height / 2;
         width: 16px;
-        height: 2px;
-        background: root.outside ? Colors.warning : Palette.foreground;
+        height: root.outside ? 4px : 2px;
+        background: root.outside ? Colors.outside : Palette.foreground;
     }
     // Ceiling marker
     ceil-ta := TouchArea {
@@ -243,7 +275,11 @@ component Ruler {
             width: 12px;
             height: 12px;
             commands: "M 0 6 L 12 0 L 12 12 Z";
-            fill: ceil-ta.pressed || ceil-ta.has-hover ? Palette.accent-background.brighter(20%) : Palette.accent-background;
+            fill: ceil-ta.pressed || ceil-ta.has-hover ? Colors.accent.brighter(20%) : Colors.accent;
+            // Outlined, so the ceiling stands out from the floor marker
+            // even with a gray accent.
+            stroke: Palette.foreground;
+            stroke-width: 1px;
         }
         Text {
             x: 13px;
@@ -336,16 +372,18 @@ component VolumeSlider {
         width: 6px;
         height: root.track-h + Scale.pad - root.y-of(root.shown);
         border-radius: 3px;
-        background: root.enabled ? Palette.accent-background : Colors.tick;
+        background: root.enabled ? Colors.accent : Colors.tick;
     }
     Rectangle {
         x: (root.width - 26px) / 2;
         y: root.y-of(root.shown) - 9px;
         width: 26px;
         height: 18px;
-        border-radius: 9px;
-        background: root.outside ? Colors.warning : (root.enabled ? Palette.accent-background : Colors.tick);
-        border-width: fs.has-focus ? 2px : 0px;
+        // Outside the markers the handle turns square and outlined, so the
+        // cue doesn't rely on color alone.
+        border-radius: root.outside ? 3px : 9px;
+        background: root.outside ? Colors.outside : (root.enabled ? Colors.accent : Colors.tick);
+        border-width: fs.has-focus || root.outside ? 2px : 0px;
         border-color: Palette.foreground;
     }
     ta := TouchArea {
@@ -399,14 +437,16 @@ component LeftColumn {
             VerticalLayout {
                 alignment: center;
                 Text {
-                    text: Dac.volume-text;
+                    // The warning sign keeps "outside your limits" readable
+                    // without relying on color.
+                    text: Dac.volume-outside ? "⚠ " + Dac.volume-text : Dac.volume-text;
                     font-size: 34px;
                     font-weight: 600;
-                    color: !Dac.connected ? Colors.tick : (Dac.volume-outside ? Colors.warning : Palette.foreground);
+                    color: !Dac.connected ? Colors.tick : (Dac.volume-outside ? Colors.outside : Palette.foreground);
                 }
                 Text {
                     text: !Dac.connected ? "not connected" : (!Dac.powered ? "standby" : (Dac.muted ? "muted" : (Dac.volume-outside ? "outside your limits" : (Dac.volume-fixed ? "DAC mode: fixed level" : " "))));
-                    color: Dac.muted || Dac.volume-outside || !Dac.powered ? Colors.warning : Colors.tick;
+                    color: Dac.muted || !Dac.powered ? Colors.warning : (Dac.volume-outside ? Colors.outside : Colors.tick);
                 }
             }
             VerticalLayout {

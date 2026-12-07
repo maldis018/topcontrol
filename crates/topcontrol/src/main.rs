@@ -30,6 +30,8 @@ mod scenes;
 mod ui;
 mod update;
 
+#[cfg(windows)]
+mod accent;
 #[cfg(target_os = "linux")]
 mod audio;
 #[cfg(target_os = "linux")]
@@ -733,6 +735,8 @@ fn main() -> Result<()> {
         settings,
         scene,
     });
+    #[cfg(windows)]
+    accent::watch();
 
     let (dev, dev_thread) =
         device::spawn(config.limits, config.prefs.step(), |st| app().on_dac(st));

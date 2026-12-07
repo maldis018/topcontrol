@@ -5498,6 +5498,7 @@ dependencies = [
  "anyhow",
  "base64",
  "dirs",
+ "i-slint-backend-testing",
  "ksni",
  "minisign-verify",
  "png",
@@ -5518,6 +5519,7 @@ dependencies = [
  "tracing-subscriber",
  "tray-icon",
  "ureq",
+ "windows",
  "windows-registry",
  "zbus",
 ]
