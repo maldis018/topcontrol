@@ -4,7 +4,7 @@ All notable changes to Top Control. Versions follow [Semantic Versioning](https:
 
 ## v0.5.0 (unreleased)
 
-The first release: a CLI and a Linux desktop app for TOPPING DACs (plus a macOS preview and an untested Windows build of the app), tested with the E50 II on firmware 1.69.
+The first release: a CLI (Linux, macOS and Windows) and a desktop app (Linux and Windows, plus a macOS preview) for TOPPING DACs, tested with the E50 II on firmware 1.69.
 
 ### CLI (`topctl`)
 
@@ -35,8 +35,8 @@ The first release: a CLI and a Linux desktop app for TOPPING DACs (plus a macOS 
 
 ### Known limitations
 
-- The Windows CLI build passes CI but hasn't been tested on hardware yet. The macOS CLI was tested on an E50 II on Apple silicon (2026-12-07).
-- The desktop app is developed and tested on Linux (KDE Plasma 6 on Wayland). On macOS and Windows it has no volume keys and no OS-volume hold yet; both need their own volume-key and audio code. The macOS app is a preview, tested on Apple silicon at the display's 1x scale (Retina 2x untested); its tray, start at login and updates haven't been tested on a Mac yet, and its Dock icon stays while the window is hidden in the menu bar (winit sets the activation policy only at startup). The Windows app (from the release workflow) hasn't been run on hardware.
+- The CLI was tested on an E50 II on Linux, on Windows (10.0.26300) and on macOS (Apple silicon), the last two on 2026-12-07.
+- The desktop app is developed and tested on Linux (KDE Plasma 6 on Wayland). On macOS and Windows it has no volume keys and no OS-volume hold yet; both need their own volume-key and audio code. The macOS app is a preview, tested on Apple silicon at the display's 1x scale (Retina 2x untested); its tray, start at login and updates haven't been tested on a Mac yet, and its Dock icon stays while the window is hidden in the menu bar (winit sets the activation policy only at startup). The Windows app was tested on hardware (2026-12-07). Signing out of Windows ends it without its normal shutdown, so settings changed since it started may not be saved; quit it from the tray first.
 - Automatic updates on macOS and Windows are tested only in CI (the bundle swap and the rename-aside against temporary files, the zip round trip and the Windows `--version` check), not yet end to end against a real release.
 - The Windows app is unsigned (no code-signing certificate), so SmartScreen warns on first run. The macOS release is Developer ID signed (Max Aldis, team 63N2FKR9M9) and notarized; a bundle you build yourself with `make-app.sh` is ad-hoc signed, so macOS may ask again for permissions after each rebuild.
 - A real system suspend and resume is untested; a simulated one (a 12-second gap with no session) reconnects correctly.

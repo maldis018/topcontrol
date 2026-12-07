@@ -56,7 +56,7 @@ On by default (Settings, "Install updates automatically"; `prefs.auto_update`). 
 
 Rules:
 
-- **No telemetry.** Requests carry a generic user agent (`topcontrol-updater`), no version, OS or machine details, and nothing is reported back. The only optional extra is `TOPCONTROL_GITHUB_TOKEN`, sent as a bearer token if the user sets it (for testing while the repo is private). It is never forwarded on GitHub's redirect to its download host.
+- **No telemetry.** Requests carry a generic user agent (`topcontrol-updater`), no version, OS or machine details, and nothing is reported back. The only optional extra is `TOPCONTROL_GITHUB_TOKEN`, sent as a bearer token if the user sets it (for testing against a private repo). It is never forwarded on GitHub's redirect to its download host.
 - **Private repo, or no release yet:** GitHub answers 404, which the app treats as "no release published yet" and checks again a day later. No error is shown.
 - **Can't replace itself** (a development build, or an install directory it can't write, such as a package manager's `/usr/bin`): it says an update is available and leaves the binary alone. On macOS that also covers a copy not running from an app bundle, a bundle under a cargo `target/` directory (where `make-app.sh` builds it), a bundle macOS translocated (a quarantined app opened where it was downloaded runs from a read-only copy), and a bundle whose folder isn't writable, such as `/Applications` without write access. On Windows, a folder such as `Program Files`.
 - **Signatures, hybrid:** every release file is signed twice in the release workflow, with the same trusted comment `v<version> <asset>`, and an install needs both signatures to verify:

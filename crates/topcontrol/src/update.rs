@@ -36,10 +36,10 @@
 //!      one deleted.
 //!
 //! Privacy: requests carry only a generic user agent and, if the user set
-//! `TOPCONTROL_GITHUB_TOKEN` (for testing while the repo is private), that
+//! `TOPCONTROL_GITHUB_TOKEN` (for testing against a private repo), that
 //! token. Nothing is sent about the machine, the DAC or the user, and
-//! nothing is reported back. A 404 (no release yet, or the repo is still
-//! private) is not an error: the next check is a day later.
+//! nothing is reported back. A 404 (no release yet, or a private repo) is
+//! not an error: the next check is a day later.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};

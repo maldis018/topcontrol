@@ -16,7 +16,7 @@ Top Control is built for TOPPING DACs that use this HID control protocol, but so
 |---|---|---|
 | Linux | tested on hardware (hidapi's pure-Rust backend over `/dev/hidraw`) | tested on KDE Plasma 6 (Wayland) |
 | macOS | tested on hardware (Apple silicon; hidapi over IOKit, shared open) | preview: window and DAC control tested on hardware; menu bar tray, start at login and updates not yet tested on a Mac; no volume keys ([below](#desktop-app-on-macos-preview)) |
-| Windows | builds in CI (hidapi); not yet tested on hardware | builds in CI, with tray, start at login and updates; not yet tested on hardware; no volume keys ([below](#desktop-app-on-windows-untested)) |
+| Windows | tested on hardware (Windows 10.0.26300; hidapi) | tested on hardware: window, DAC control, tray, start at login and the update check; no volume keys ([below](#desktop-app-on-windows)) |
 
 Details, including how each platform handles report IDs and the report-descriptor check, are in [docs/platforms.md](docs/platforms.md).
 
@@ -52,7 +52,7 @@ scripts/install-gui.sh
 
 Builds the app and installs it for the current user: the binary to `~/.local/bin/topcontrol`, the desktop entry and icons under `~/.local/share`. Re-run it to upgrade. Building needs the fontconfig development package (`fontconfig-devel` on Fedora, `libfontconfig1-dev` on Debian and Ubuntu).
 
-Start it from the app menu. It lives in the tray; closing the window hides it, and Quit is in the tray menu. On its first run it adds itself to your login items (Settings, "Start at login") and checks for updates daily (Settings, "Install updates automatically"); both can be turned off. An update is installed only if both its signatures, Ed25519 and SLH-DSA, check out against the release keys built into the app (see Install above); then the app restarts itself.
+Start it from the app menu. It lives in the tray; closing the window hides it, and Quit is in the tray menu. On its first run it adds itself to your login items (Settings, "Start at login (in the tray)") and checks for updates daily (Settings, "Install updates automatically"); both can be turned off. An update is installed only if both its signatures, Ed25519 and SLH-DSA, check out against the release keys built into the app (see Install above); then the app restarts itself. A newer release replaces the binary this script built with the release build (`topcontrol-linux-x86_64`), so turn automatic updates off to keep running your own build.
 
 ### CLI on Windows
 
@@ -62,7 +62,7 @@ Install the Visual Studio Build Tools ("Desktop development with C++"; hidapi's 
 cargo install --path crates/topctl
 ```
 
-No extra driver should be needed: the HID interfaces use the built-in Windows HID driver, which ordinary users can open. (Not yet confirmed on hardware.)
+No extra driver should be needed: the HID interfaces use the built-in Windows HID driver, which ordinary users can open.
 
 ### CLI on macOS
 
@@ -76,7 +76,7 @@ The release binary is built for Apple silicon. A downloaded binary is quarantine
 
 ### Desktop app on macOS (preview)
 
-Tested on an E50 II (firmware 1.69) on Apple silicon: the window connects, follows the DAC, writes settings and reconnects after an unplug or standby. It has a menu bar (tray) icon, and closing the window hides it there; Quit is in the menu. Like on Linux, it adds itself to your login items on its first run (a LaunchAgent; Settings, "Start at login") and then starts in the menu bar, and it updates itself (below). These three haven't been tested on a Mac yet. There are no volume keys on macOS. Build it as an app bundle, so it gets its own Dock icon and name:
+Tested on an E50 II (firmware 1.69) on Apple silicon: the window connects, follows the DAC, writes settings and reconnects after an unplug or standby. It has a menu bar (tray) icon, and closing the window hides it there; Quit is in the menu. Like on Linux, it adds itself to your login items on its first run (a LaunchAgent; Settings, "Start at login (in the tray)") and then starts in the menu bar, and it updates itself (below). These three haven't been tested on a Mac yet. There are no volume keys on macOS. Build it as an app bundle, so it gets its own Dock icon and name:
 
 ```
 packaging/macos/make-app.sh
@@ -87,16 +87,16 @@ A bundle you build yourself is ad-hoc signed, not notarized, so macOS may ask ag
 
 Or download `topcontrol-macos-aarch64.app.zip` from the Releases page, unzip it and move `Top Control.app` to `/Applications` (or `~/Applications`). Release builds are signed with a Developer ID (Max Aldis, team 63N2FKR9M9) and notarized by Apple, so Gatekeeper opens them without warnings; move the app out of Downloads before opening it, or macOS runs it from a read-only copy. Updates (Settings, "Install updates automatically") replace the whole bundle: the new one is checked (both minisign signatures, `codesign --verify --strict`, the same Developer ID team as the running app, its version), swapped in and relaunched. That needs the folder holding the app to be writable by you, and the app to be opened from there (macOS runs a quarantined app from a read-only copy). Permissions stay granted across updates, since every release carries the same Developer ID.
 
-### Desktop app on Windows (untested)
+### Desktop app on Windows
 
-Download `topcontrol-windows-x86_64.exe` from the Releases page and put it in a folder you can write to, such as `%LOCALAPPDATA%\Programs\Top Control`, so it can update itself; in a folder you can't write to (such as `Program Files`) it only says an update is available. It is not code-signed, so SmartScreen warns on first start. It lives in the notification area: left click shows or hides the window, right click opens the menu (with Quit), and closing the window hides it there. On its first run it adds itself to your login items (the `Top Control` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; Settings, "Start at login") and then starts in the tray. Starting it again while it runs shows the running copy's window. There are no volume keys on Windows. It opens no console window; its log is `%LOCALAPPDATA%\topcontrol\topcontrol.log` (the run before is `topcontrol.old.log`). An update renames the running `.exe` to `<name>.old`, puts the new one in its place, starts it and quits; the new copy deletes the `.old` file. The Windows app hasn't been tested on hardware yet.
+Download `topcontrol-windows-x86_64.exe` from the Releases page and put it in a folder you can write to, such as `%LOCALAPPDATA%\Programs\Top Control`, so it can update itself; in a folder you can't write to (such as `Program Files`) it only says an update is available. It is not code-signed, so SmartScreen warns on first start. It lives in the notification area: left click shows or hides the window, right click opens the menu (with Quit), and closing the window hides it there. On its first run it adds itself to your login items (the `Top Control` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; Settings, "Start at login (in the tray)") and then starts in the tray. Starting it again while it runs shows the running copy's window. There are no volume keys on Windows. It opens no console window; its log is `%LOCALAPPDATA%\topcontrol\topcontrol.log` (the run before is `topcontrol.old.log`). An update renames the running `.exe` to `<name>.old`, puts the new one in its place, starts it and quits; the new copy deletes the `.old` file. Tested on an E50 II on Windows 10.0.26300 (2026-12-07).
 
 ## The desktop app
 
 - **Main window:** volume with a full-range ruler whose two markers set a ceiling (a hard limit for every change the app makes) and a floor, mute, standby, input, output, PEQ preset, PCM and DSD filter, balance, polarity, display brightness, and app-side scenes.
-- **Tray:** the icon shows normal, muted, standby or disconnected, and the menu has the everyday controls. On Linux, left click opens the window, scrolling changes the volume and middle click mutes. On macOS (menu bar) a click opens the menu; on Windows (notification area) left click shows or hides the window.
+- **Tray:** the icon shows normal, muted, standby or disconnected, and the menu has the everyday controls. On Linux, left click shows or hides the window, scrolling changes the volume and middle click mutes. On macOS (menu bar) a click opens the menu; on Windows (notification area) left click shows or hides the window.
 - **Volume keys:** while the DAC is the default output, the keyboard's volume keys step the DAC instead of the OS volume (KDE Plasma).
-- **Settings:** preamp or DAC mode, output level, auto power-off, dim timeout, the volume-key step, holding the OS volume at 100%, start at login and automatic updates.
+- **Settings:** preamp or DAC mode, output level, auto power-off, dim timeout, the volume-key step and holding the OS volume at 100% (both Linux only), start at login and automatic updates.
 
 ![The Settings window](docs/images/settings-window.png)
 
@@ -116,7 +116,7 @@ topctl raw listen 5          # every frame for 5 s (--passive sends nothing)
 
 Global flags: `--device PATH` (a `node` from `topctl list`: `/dev/hidrawN` on Linux, a hidapi path on Windows and macOS), `--serial`, `--json`, `-v` / `-vv` (every TX/RX frame in hex), `--timeout SECS`.
 
-Exit codes: 0 ok, 1 other error, 2 device not found, 3 protocol timeout, 4 rejected or unverified write, 64 usage (including refused commands).
+Exit codes: 0 ok, 1 other error, 2 device not found, 3 protocol timeout, 4 write refused by a safety rule, rejected by the device or unverified, 64 usage (including refused commands).
 
 Changing settings (no argument prints the current value):
 
@@ -148,7 +148,7 @@ Each write is validated against a fresh settings read (ranges and the device's o
 - Commands that could reset the device, change USB mode, clear pairing, save scenes or disable the front panel are on a deny list. There is no way to send them, and no override.
 - `raw` subcommands only read.
 - Neither tool sends DFU or USB control requests. Firmware updates are out of scope for this release.
-- A volume increase of more than 6 dB in one step is refused, even when muted, because any volume write unmutes the DAC (the CLI's `--allow-jump` overrides this; the app caps the step instead). Switching to DAC mode (fixed full-level output) or the high output level is refused unless the DAC is muted. Volume writes are refused in DAC mode.
+- A volume increase of more than 6 dB in one step is refused, even when muted, because any volume write unmutes the DAC (the app caps the step instead). Switching to DAC mode (fixed full-level output) or the high output level is refused unless the DAC is muted. The CLI's `--allow-jump` overrides these three rules; the app never does. Volume writes are refused in DAC mode.
 
 ## Workspace
 
@@ -157,7 +157,7 @@ Each write is validated against a fresh settings read (ranges and the device's o
 | `crates/topctl-proto` | Pure protocol code, no I/O: frames, CRC, command IDs and the deny list, settings parser, unit conversions. |
 | `crates/topctl-device` | Discovery and the transport (hidapi on every platform, with an exact report-descriptor check), a replay transport for tests, the session (handshake, heartbeat, events) and the shared write guards. |
 | `crates/topctl` | The CLI. |
-| `crates/topcontrol` | The desktop app (Slint; tray, volume keys and audio integration on Linux). |
+| `crates/topcontrol` | The desktop app (Slint; a tray on every platform, plus volume keys and audio integration on Linux). |
 
 ## Building
 
@@ -174,7 +174,7 @@ Hardware tests are ignored by default. `TOPCTL_HW=1 cargo test -p topctl-device 
 
 Linux builds hidapi with its pure-Rust backend (`linux-native-basic-udev`), so the build needs no C compiler for the HID code and no libudev or libusb. The Linux hardware tests run the same hidapi code as Windows and macOS above the OS layer, but not their report-ID handling; see [docs/platforms.md](docs/platforms.md).
 
-CI (`.github/workflows/ci.yml`) runs fmt, build, tests and clippy with `-D warnings` on Linux, Windows and macOS, for the whole workspace including the desktop app. On Linux it also fails if the build pulls in libudev, libusb or a C hidapi. A `v*` tag runs `.github/workflows/release.yml`, which builds the release binaries with SHA-256 files and attaches them to a draft release.
+CI (`.github/workflows/ci.yml`) runs fmt, build, tests and clippy with `-D warnings` on Linux, Windows and macOS for every push and pull request (docs-only changes skip it), for the whole workspace including the desktop app. On Linux it also fails if the build pulls in libudev, libusb or a C hidapi. A `v*` tag runs `.github/workflows/release.yml`, which builds the release binaries, writes SHA-256 files, signs everything with both release keys and attaches it all to a draft release.
 
 ## Credits
 
