@@ -1,7 +1,9 @@
 //! Transport, discovery and session handling for the TOPPING E50 II.
-//! Every platform goes through hidapi (on Linux its pure-Rust backend over
-//! `/dev/hidraw`), except Android, where the app owns USB and feeds a
-//! [`transport::callback`] transport. Protocol details live in `topctl-proto`.
+//! The hidapi transport is used on every platform except Android (on Linux
+//! through hidapi's pure-Rust backend over `/dev/hidraw`). On Android the
+//! front end owns the USB I/O and supplies it through the
+//! [`transport::callback`] transport; hidapi, discovery and the `open*`
+//! helpers are not built there. Protocol details live in `topctl-proto`.
 
 #![forbid(unsafe_code)]
 
