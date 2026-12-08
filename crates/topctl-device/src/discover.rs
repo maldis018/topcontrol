@@ -1,6 +1,8 @@
-//! Find E50 II control interfaces through hidapi, on every platform. On
-//! Linux that is hidapi's pure-Rust backend, which reads `/dev/hidraw` and
-//! sysfs (no C, no libudev, no libusb).
+//! Find E50 II control interfaces through hidapi, on every platform except
+//! Android (where the front end supplies the USB I/O through
+//! [`crate::transport::callback`]). On Linux that is hidapi's pure-Rust
+//! backend, which reads `/dev/hidraw` and sysfs (no C, no libudev, no
+//! libusb).
 
 #[cfg(not(target_os = "android"))]
 pub mod hid;
