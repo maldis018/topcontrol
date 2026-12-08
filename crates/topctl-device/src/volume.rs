@@ -1,6 +1,7 @@
-//! Volume targets for the apps built on this crate (the desktop GUI and
-//! the Android app): the user's floor and ceiling, scale steps, and the
-//! shared jump limit. Pure functions, so they are unit tested.
+//! Volume targets for the apps built on this crate (today the desktop GUI;
+//! kept here so other front ends, such as a planned Android app, can share
+//! them): the user's floor and ceiling, scale steps, and the shared jump
+//! limit. Pure functions, so they are unit tested.
 //!
 //! Rules (docs/gui-design.md):
 //! - The ceiling is a hard limit: no change the app makes ends above it.
@@ -14,12 +15,19 @@ use topctl_proto::Volume;
 const EPS: f64 = 1e-9;
 
 /// The user's volume floor and ceiling, in dB. Serialized into the apps'
-/// config files, so the field names and defaults are a file format.
+/// config files, so the field names are a file format; the defaults are what
+/// an app uses when no limits have been saved.
+///
+/// The fields are public, so any value can arrive here (reversed, NaN). The
+/// functions in this module treat such values as the nearest sane limits
+/// instead of panicking: NaN becomes the default, both markers are held to
+/// the DAC's -99 to 0 dB range, and a floor above the ceiling drops to it.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Limits {
     /// Quietest level the app's keys, scroll and slider go to.
     pub floor_db: f64,
-    /// Loudest level the app ever sets.
+    /// Hard ceiling for raises: nothing the app does ends above it. Going
+    /// quieter is still allowed from a level above it.
     pub ceiling_db: f64,
 }
 
@@ -36,9 +44,15 @@ impl Limits {
     /// Snap both markers onto the DAC's scale and keep them in order, at
     /// least 1 dB apart.
     pub fn normalized(self) -> Self {
+        let defaults = Self::default();
+        let or_default = |db: f64, d: f64| if db.is_nan() { d } else { db };
+        let this = Self {
+            floor_db: or_default(self.floor_db, defaults.floor_db),
+            ceiling_db: or_default(self.ceiling_db, defaults.ceiling_db),
+        };
         let snap = |db: f64| vol(db).db();
-        let mut ceiling = snap(self.ceiling_db.clamp(-98.0, 0.0));
-        let mut floor = snap(self.floor_db.clamp(-99.0, -1.0));
+        let mut ceiling = snap(this.ceiling_db.clamp(-98.0, 0.0));
+        let mut floor = snap(this.floor_db.clamp(-99.0, -1.0));
         if floor > ceiling - 1.0 {
             floor = snap((ceiling - 1.0).max(-99.0));
             if floor > ceiling - 1.0 {
@@ -65,7 +79,22 @@ impl Limits {
 
     /// Whether `v` is above the ceiling or below the floor.
     pub fn outside(&self, v: Volume) -> bool {
-        v.db() > self.ceiling_db + EPS || v.db() < self.floor_db - EPS
+        let lim = self.sane();
+        v.db() > lim.ceiling_db + EPS || v.db() < lim.floor_db - EPS
+    }
+
+    /// The limits the rules below act on: unlike [`Limits::normalized`] this
+    /// keeps values as given (no snapping, no minimum gap) and only repairs
+    /// what would panic or switch a limit off (NaN, out of range, reversed).
+    fn sane(self) -> Self {
+        let defaults = Self::default();
+        let hold = |db: f64, d: f64| if db.is_nan() { d } else { db.clamp(-99.0, 0.0) };
+        let ceiling = hold(self.ceiling_db, defaults.ceiling_db);
+        let floor = hold(self.floor_db, defaults.floor_db).min(ceiling);
+        Self {
+            floor_db: floor,
+            ceiling_db: ceiling,
+        }
     }
 }
 
@@ -140,6 +169,7 @@ fn cap_raise(cur: Volume, new: Volume, lim: Limits) -> Plan {
 /// Relative change by scale steps (positive is louder). Above -50 dB a
 /// step is 0.5 dB, below it 1 dB, as on the DAC's own scale.
 pub fn step(cur: Volume, steps: i32, lim: Limits) -> Plan {
+    let lim = lim.sane();
     if steps == 0 {
         return Plan::Stay(None);
     }
@@ -165,6 +195,7 @@ pub fn step(cur: Volume, steps: i32, lim: Limits) -> Plan {
 
 /// Absolute target from the slider, which spans floor to ceiling.
 pub fn absolute(cur: Volume, db: f64, lim: Limits) -> Plan {
+    let lim = lim.sane();
     if !db.is_finite() {
         return Plan::Stay(None);
     }
@@ -299,6 +330,29 @@ mod tests {
         assert_eq!((f.floor_db, f.ceiling_db), (-60.0, -7.5));
         let f = Limits::first_run(v(0.0));
         assert_eq!(f.ceiling_db, -1.0);
+    }
+
+    #[test]
+    fn unsound_limits_do_not_panic_or_switch_a_limit_off() {
+        // Reversed: the ceiling wins, so nothing ends above -40 dB.
+        let rev = lim(-20.0, -40.0);
+        assert_eq!(written(absolute(v(-45.0), -10.0, rev)), Some(-40.0));
+        assert_eq!(written(step(v(-42.0), 10, rev)), Some(-40.0));
+        // NaN markers act as the defaults (-60 floor, -20 ceiling).
+        let nan = lim(f64::NAN, f64::NAN);
+        assert_eq!(written(absolute(v(-22.0), 0.0, nan)), Some(-20.0));
+        assert_eq!(written(step(v(-30.0), -200, nan)), Some(-60.0));
+        assert!(nan.outside(v(-10.0)));
+        // Past the DAC's range, or infinite: held to it.
+        let wide = lim(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(written(absolute(v(-22.0), 0.0, wide)), Some(-16.0));
+        assert!(
+            !lim(-200.0, -150.0).outside(v(-99.0)),
+            "-99 dB is the lowest step"
+        );
+        // `normalized` also copes with NaN.
+        let n = nan.normalized();
+        assert_eq!((n.floor_db, n.ceiling_db), (-60.0, -20.0));
     }
 
     #[test]

@@ -4,8 +4,8 @@
 //! front end owns the USB I/O and supplies it through the
 //! [`transport::callback`] transport; hidapi, discovery and the `open*`
 //! helpers are not built there. Protocol details live in `topctl-proto`.
-//! [`volume`] holds the volume-limit rules (floor, ceiling, steps) shared
-//! by the desktop and Android apps.
+//! [`volume`] holds the volume-limit rules (floor, ceiling, steps), kept
+//! here so other front ends (such as a planned Android app) can share them.
 
 #![forbid(unsafe_code)]
 
