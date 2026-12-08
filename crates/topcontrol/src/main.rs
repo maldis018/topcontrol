@@ -29,7 +29,6 @@ mod logfile;
 mod scenes;
 mod ui;
 mod update;
-mod volume;
 
 #[cfg(target_os = "linux")]
 mod audio;
@@ -67,7 +66,7 @@ use tracing::{info, warn};
 use config::{Config, Prefs};
 use device::{Cmd, DacState, Link};
 use scenes::{Field, Scene};
-use volume::Limits;
+use topctl_device::volume::Limits;
 
 slint::include_modules!();
 

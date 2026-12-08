@@ -1,20 +1,25 @@
-//! Volume targets for the GUI: the user's floor and ceiling, scale steps,
-//! and the shared jump limit. Pure functions, so they are unit tested.
+//! Volume targets for the apps built on this crate (the desktop GUI and
+//! the Android app): the user's floor and ceiling, scale steps, and the
+//! shared jump limit. Pure functions, so they are unit tested.
 //!
 //! Rules (docs/gui-design.md):
 //! - The ceiling is a hard limit: no change the app makes ends above it.
 //! - Keys, scroll and the slider stop at the floor; mute is for silence.
 //! - Going quieter is always allowed, even from above the ceiling.
-//! - No raise is larger than `topctl_device::guard::MAX_JUMP_DB` in one write.
+//! - No raise is larger than [`MAX_JUMP_DB`] in one write.
 
-use topctl_device::guard::MAX_JUMP_DB;
+use crate::guard::MAX_JUMP_DB;
 use topctl_proto::Volume;
 
 const EPS: f64 = 1e-9;
 
+/// The user's volume floor and ceiling, in dB. Serialized into the apps'
+/// config files, so the field names and defaults are a file format.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Limits {
+    /// Quietest level the app's keys, scroll and slider go to.
     pub floor_db: f64,
+    /// Loudest level the app ever sets.
     pub ceiling_db: f64,
 }
 
@@ -58,6 +63,7 @@ impl Limits {
         .normalized()
     }
 
+    /// Whether `v` is above the ceiling or below the floor.
     pub fn outside(&self, v: Volume) -> bool {
         v.db() > self.ceiling_db + EPS || v.db() < self.floor_db - EPS
     }
@@ -73,10 +79,14 @@ pub enum Plan {
     Stay(Option<Limit>),
 }
 
+/// Which limit cut a request short.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Limit {
+    /// The user's ceiling.
     Ceiling,
+    /// The user's floor.
     Floor,
+    /// The largest single raise the guard allows ([`MAX_JUMP_DB`]).
     Jump,
 }
 

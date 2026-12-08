@@ -8,8 +8,9 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use topctl_device::volume::Limits;
+
 use crate::scenes::Scene;
-use crate::volume::Limits;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -177,5 +178,33 @@ mod tests {
         assert!(old.prefs.autostart && old.prefs.auto_update);
         assert!(!old.prefs.volume_keys);
         assert_eq!(empty.limits, None);
+    }
+
+    /// A `gui.toml` as written by an existing install keeps loading: the
+    /// `[limits]` field names are the file format, so renaming one in the
+    /// shared `Limits` type would make existing files fail to parse.
+    #[test]
+    fn limits_table_in_the_current_file_format_loads() {
+        let c: Config = toml::from_str("[limits]\nfloor_db = -55.5\nceiling_db = -12.0\n").unwrap();
+        assert_eq!(
+            c.limits,
+            Some(Limits {
+                floor_db: -55.5,
+                ceiling_db: -12.0
+            })
+        );
+    }
+
+    /// The default limits are what a config with no saved limits is
+    /// treated as by callers that need a value.
+    #[test]
+    fn default_limits_are_minus_60_and_minus_20() {
+        assert_eq!(
+            Limits::default(),
+            Limits {
+                floor_db: -60.0,
+                ceiling_db: -20.0
+            }
+        );
     }
 }
