@@ -121,6 +121,76 @@ mod tests {
         assert_eq!(&sent[0][..], &g.as_bytes()[1..]);
     }
 
+    type Sent = Arc<Mutex<Vec<[u8; FRAME_LEN]>>>;
+
+    /// A sink that records everything it is given.
+    fn recording_sink() -> (Box<dyn ReportSink>, Sent) {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let s = sent.clone();
+        let sink = move |b: &[u8; FRAME_LEN]| {
+            s.lock().unwrap().push(*b);
+            Ok(())
+        };
+        (Box::new(sink), sent)
+    }
+
+    /// `GuardedBytes` can only be built from a checked request outside the
+    /// `transport` module; its tuple field is visible to this child module,
+    /// so the tests can hold bytes that `check_outgoing` refuses.
+    #[test]
+    fn writer_never_passes_a_refused_frame_to_the_sink() {
+        let ok = GuardedBytes::new(&Request::read(id::GET_SETTINGS).unwrap(), false).unwrap();
+        // A write to a command the guard only allows to be read.
+        let write_not_allowed = Frame {
+            kind: FrameKind::WriteNack,
+            total: 1,
+            cur: 1,
+            cmd: id::GET_SETTINGS,
+            data: 1,
+        }
+        .encode(false);
+        let mut with_report_id = *ok.as_bytes();
+        with_report_id[0] = 1;
+        let mut with_write_not_allowed = [0u8; 17];
+        with_write_not_allowed[1..].copy_from_slice(&write_not_allowed);
+
+        for refused in [with_report_id, with_write_not_allowed, [0u8; 17]] {
+            assert!(
+                check_outgoing(&refused).is_err(),
+                "{refused:?} should be refused"
+            );
+            let (sink, sent) = recording_sink();
+            let (_r, mut w, _f) = callback_transport(sink);
+            assert!(w.write(&GuardedBytes(refused)).is_err());
+            assert!(sent.lock().unwrap().is_empty(), "sink saw {refused:?}");
+        }
+    }
+
+    #[test]
+    fn writer_returns_the_sinks_error() {
+        let (_r, mut w, _f) = callback_transport(Box::new(|_: &[u8; FRAME_LEN]| {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "usb gone"))
+        }));
+        let g = GuardedBytes::new(&Request::read(id::GET_SETTINGS).unwrap(), false).unwrap();
+        assert_eq!(w.write(&g).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
+    fn reader_errors_once_every_feeder_is_gone_and_push_reports_it() {
+        let (mut r, _w, f) = callback_transport(Box::new(|_: &[u8; FRAME_LEN]| Ok(())));
+        let f2 = f.clone();
+        drop(f);
+        // One feeder is still alive: a timeout, not an error.
+        assert!(r.read(Duration::from_millis(5)).unwrap().is_none());
+        drop(f2);
+        let err = r.read(Duration::from_millis(5)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+
+        let (r, _w, f) = callback_transport(Box::new(|_: &[u8; FRAME_LEN]| Ok(())));
+        drop(r);
+        assert!(!f.push(&[1]));
+    }
+
     #[test]
     fn reader_pads_cuts_times_out_and_closes() {
         let (mut r, _w, f) = callback_transport(Box::new(|_: &[u8; FRAME_LEN]| Ok(())));
