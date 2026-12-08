@@ -2,6 +2,14 @@
 
 All notable changes to Top Control. Versions follow [Semantic Versioning](https://semver.org); until 1.0, a minor version may break the CLI's JSON output or the app's settings file.
 
+## Unreleased
+
+### Fixed
+
+- The app icon no longer has a light border around it, on any platform (window, Linux menus and panels, macOS Dock and Finder).
+- macOS app icon: Finder no longer shows a garbled icon at small sizes (list view). The 16 and 32 px sizes are now stored as ARGB, as Apple's `iconutil` writes them.
+- `packaging/make-icons.py` (formerly `packaging/macos/make-icns.py`) now builds the Linux PNGs as well as `AppIcon.icns`, and runs with `uv` alone (resvg and Pillow) instead of ImageMagick.
+
 ## v0.5.0 (2026-12-07)
 
 The first release: a CLI (Linux, macOS and Windows) and a desktop app (Linux and Windows, plus a macOS preview) for TOPPING DACs, tested with the E50 II on firmware 1.69.
