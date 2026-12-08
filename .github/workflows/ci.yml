@@ -1,10 +1,11 @@
 name: CI
 
 # Docs-only changes skip CI. Everything else runs on Linux, Windows and
-# macOS.
+# macOS, plus an Android check. Pushes to main and to the android
+# integration branch are tested; other branches through pull requests.
 on:
   push:
-    branches: [main]
+    branches: [main, android]
     paths-ignore: ["**.md", "docs/**", "LICENSE-*"]
   pull_request:
     paths-ignore: ["**.md", "docs/**", "LICENSE-*"]
@@ -153,3 +154,21 @@ jobs:
             target/release/topctl.exe
           if-no-files-found: error
           retention-days: 14
+
+  # topctl-proto and topctl-device must keep building for Android, where the
+  # app owns USB and feeds transport::callback. Both are pure Rust, so a
+  # check needs only the target, not the NDK.
+  android-check:
+    name: android (check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: check
+        run: cargo check --locked --target aarch64-linux-android -p topctl-proto -p topctl-device
+      - name: clippy
+        run: cargo clippy --locked --target aarch64-linux-android -p topctl-proto -p topctl-device -- -D warnings

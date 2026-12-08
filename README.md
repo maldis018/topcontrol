@@ -155,7 +155,7 @@ Each write is validated against a fresh settings read (ranges and the device's o
 | crate | purpose |
 |---|---|
 | `crates/topctl-proto` | Pure protocol code, no I/O: frames, CRC, command IDs and the deny list, settings parser, unit conversions. |
-| `crates/topctl-device` | Discovery and the transport (hidapi on every platform, with an exact report-descriptor check), a replay transport for tests, the session (handshake, heartbeat, events) and the shared write guards. |
+| `crates/topctl-device` | Discovery and the transport (hidapi on every platform except Android, where the front end supplies the USB I/O through a callback transport; with an exact report-descriptor check on the hidapi path), a replay transport for tests, the session (handshake, heartbeat, events) and the shared write guards. |
 | `crates/topctl` | The CLI. |
 | `crates/topcontrol` | The desktop app (Slint; a tray on every platform, plus volume keys and audio integration on Linux). |
 

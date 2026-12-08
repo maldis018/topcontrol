@@ -1,6 +1,6 @@
 # Platforms
 
-Every platform goes through [hidapi-rs](https://github.com/ruabmbua/hidapi-rs) 2.6.7.
+The hidapi transport is used on every platform except Android, through [hidapi-rs](https://github.com/ruabmbua/hidapi-rs) 2.6.7. On Android a front end supplies the USB I/O through the callback transport instead (see [Android](#android)).
 
 | platform | hidapi backend | how the DAC is found |
 |---|---|---|
@@ -13,6 +13,16 @@ Opening the control channel then checks its report descriptor (see below).
 Until v0.5.0 Linux had a second, hand-written backend that read `/dev/hidraw` and sysfs directly. It was removed before the first release, once the hidapi path passed the same hardware tests on Linux, so all three platforms share one transport and one discovery path. CI fails if the Linux build ever pulls in libudev, libusb or a C hidapi found through `pkg-config`.
 
 The transport sits behind the `FrameReader` / `FrameWriter` traits. Every write is a `GuardedBytes`, which only exists for a frame that passed `check_outgoing`, and the writer re-checks it right before the OS call. Nothing sends feature reports, control requests or DFU requests; `tests/no_forbidden_calls.rs` fails the build if the hidapi calls that could do so appear in the source.
+
+## Android
+
+An Android app can't open `/dev/hidraw` (it gets the device from `UsbManager`), and hidapi's build script fails for Android targets, so `topctl-device` leaves out hidapi, discovery and the `open*` helpers there (`cfg(not(target_os = "android"))`). The front end supplies the USB I/O through `transport::callback`:
+
+- It reads interrupt IN reports and hands each to a `ReportFeeder`. Longer reports are cut to 16 bytes and shorter ones zero-padded. Closing or dropping every feeder ends the session's reader with an error, as an unplug would.
+- It implements `ReportSink`, which receives exactly the 16 frame bytes (the report without the leading report ID 0) to send as one interrupt OUT transfer. Like the hidapi writer, the callback writer takes only a `GuardedBytes` and re-checks it with `check_outgoing` before calling the sink, so the sink never sees a refused frame.
+- `callback_transport(sink)` returns the reader and writer for `Session::open`, plus the feeder.
+
+There is no report-descriptor check on this path: the front end picks the interface itself. CI checks (`cargo check` and clippy, no NDK needed) that `topctl-proto` and `topctl-device` still build for `aarch64-linux-android`, and `tests/no_forbidden_calls.rs` scans the callback transport like the hidapi one.
 
 ## Selecting the control interface
 

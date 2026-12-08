@@ -4,6 +4,9 @@
 //! With writes (mute and input only, each restored afterwards):
 //!             TOPCTL_HW=1 TOPCTL_HW_WRITE=1 cargo test -p topctl-device --test hardware -- --ignored
 
+// These go through hidapi, which is not built on Android.
+#![cfg(not(target_os = "android"))]
+
 use std::time::Duration;
 
 use topctl_device::{Session, SessionConfig, discover, select};

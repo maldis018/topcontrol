@@ -21,7 +21,7 @@ use topctl_proto::{Change, Event, Setting, Settings, Volume};
 use tracing::{debug, info, warn};
 
 use crate::scenes::{Field, Scene};
-use crate::volume::{self, Limit, Limits, Plan};
+use topctl_device::volume::{self, Limit, Limits, Plan};
 
 const TIMEOUT: Duration = Duration::from_secs(3);
 

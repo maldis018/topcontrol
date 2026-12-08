@@ -50,7 +50,7 @@ fn transports_only_write_output_reports() {
     scan(&src, &mut hits, &mut scanned);
     // A scan that found nothing to read would pass vacuously.
     assert!(!scanned.is_empty(), "no source files scanned under {src:?}");
-    for transport in ["transport.rs", "transport/hid.rs"] {
+    for transport in ["transport.rs", "transport/hid.rs", "transport/callback.rs"] {
         let want = src.join(transport);
         assert!(
             scanned.contains(&want),

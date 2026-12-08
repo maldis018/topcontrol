@@ -1,6 +1,6 @@
 [package]
 name = "topctl-device"
-description = "Transport, discovery and session handling for the TOPPING E50 II (through hidapi; pure Rust on Linux)"
+description = "Transport, discovery and session handling for the TOPPING E50 II (through hidapi, pure Rust on Linux; on Android the app supplies the USB I/O through a callback transport)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,6 +12,11 @@ topctl-proto.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+# Android apps can't open /dev/hidraw, and hidapi's build script fails for
+# Android targets (their triple contains "linux" but target_os is "android").
+# There the front end supplies the USB I/O through transport::callback.
+[target.'cfg(not(target_os = "android"))'.dependencies]
 hidapi.workspace = true
 
 # linux-native-basic-udev: hidapi's pure-Rust Linux backend. It reads

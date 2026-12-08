@@ -1,5 +1,6 @@
-//! hidapi transport, used on every platform. On Linux it is hidapi's
-//! pure-Rust backend (`linux-native-basic-udev`) over `/dev/hidraw`.
+//! hidapi transport, used on every platform except Android (which has the
+//! callback transport instead). On Linux it is hidapi's pure-Rust backend
+//! (`linux-native-basic-udev`) over `/dev/hidraw`.
 //!
 //! Report-ID handling, checked against the hidapi 0.15 C sources vendored in
 //! hidapi-rs 2.6.7, for a device without report IDs (like the E50 II
