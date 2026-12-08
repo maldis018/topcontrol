@@ -2,6 +2,7 @@
 //! Linux that is hidapi's pure-Rust backend, which reads `/dev/hidraw` and
 //! sysfs (no C, no libudev, no libusb).
 
+#[cfg(not(target_os = "android"))]
 pub mod hid;
 
 use std::io;
@@ -79,6 +80,7 @@ impl DeviceInfo {
 }
 
 /// All E50 II interfaces on this machine, control channels first.
+#[cfg(not(target_os = "android"))]
 pub fn discover() -> io::Result<Vec<DeviceInfo>> {
     hid::discover()
 }

@@ -1,5 +1,6 @@
-//! Byte transports: hidapi (every platform) and an in-memory mock for
-//! tests.
+//! Byte transports: hidapi (every platform but Android), a callback
+//! transport for front ends that own the USB I/O (Android), and an in-memory
+//! mock for tests.
 //!
 //! Writers only accept [`GuardedBytes`], which can only be made from a
 //! [`Request`] that passed [`check_outgoing`]. A transport therefore cannot
@@ -8,8 +9,12 @@
 //! only ever performs plain output-report writes: no feature reports, no
 //! control requests, no DFU.
 
+pub mod callback;
+#[cfg(not(target_os = "android"))]
 pub mod hid;
 
+pub use callback::{CallbackReader, CallbackWriter, ReportFeeder, ReportSink, callback_transport};
+#[cfg(not(target_os = "android"))]
 pub use hid::{HidapiReader, HidapiWriter, open_hidapi};
 
 use std::collections::VecDeque;
