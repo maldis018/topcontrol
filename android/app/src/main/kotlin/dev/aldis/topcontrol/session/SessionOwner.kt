@@ -279,7 +279,13 @@ class SessionOwner(
 
     private fun eventsFor(gen: Long) = object : LinkEvents {
         override fun onChanged(state: DeviceState) = scheduler.execute {
-            if (gen == liveGeneration) show(view.copy(device = state))
+            if (gen == liveGeneration) {
+                // What the DAC reported, as it reported it, so a label on screen can be checked against it.
+                if (state.sampleRate != view.device?.sampleRate) {
+                    log("DAC reports sample rate ${state.sampleRate} (${state.sampleRateHz} Hz)")
+                }
+                show(view.copy(device = state))
+            }
         }
 
         override fun onLost(reason: String) = scheduler.execute {

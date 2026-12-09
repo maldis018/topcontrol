@@ -199,7 +199,16 @@ const RATES: [u32; 16] = [
     44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000, 705_600, 768_000,
     2_822_400, 5_644_800, 11_289_600, 22_579_200, 45_158_400, 49_152_000,
 ];
-const DSD_LABELS: [&str; 6] = ["DSD64", "DSD128", "DSD256", "DSD512", "DSD1024", "DSD2048"];
+// Named from the rate in the table above: code 15 is 1024 x 44.1 kHz, code 16
+// (49.152 MHz) is 1024 x 48 kHz. The E50 II's web app shows these as MHz.
+const DSD_LABELS: [&str; 6] = [
+    "DSD64",
+    "DSD128",
+    "DSD256",
+    "DSD512",
+    "DSD1024",
+    "DSD1024 (48 kHz)",
+];
 
 impl SampleRate {
     /// Rate in Hz, or `None` for code 0 (no signal) and unknown codes.
@@ -334,10 +343,32 @@ mod tests {
         assert_eq!(SampleRate(2).hz(), Some(48_000));
         assert_eq!(SampleRate(10).hz(), Some(768_000));
         assert_eq!(SampleRate(11).label(), "DSD64");
-        assert_eq!(SampleRate(16).label(), "DSD2048");
+        assert_eq!(SampleRate(15).label(), "DSD1024");
+        assert_eq!(SampleRate(16).label(), "DSD1024 (48 kHz)");
         assert_eq!(SampleRate(16).hz(), Some(49_152_000));
         assert_eq!(SampleRate(17).label(), "unknown(17)");
         assert_eq!(SampleRate(-1).hz(), None);
+    }
+
+    /// Each DSD label's multiplier times 44.1 kHz or 48 kHz is the code's rate.
+    #[test]
+    fn dsd_labels_match_their_rates() {
+        for code in 11..=16 {
+            let rate = SampleRate(code);
+            let label = rate.label();
+            let multiplier: u32 = label
+                .trim_start_matches("DSD")
+                .split(' ')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let hz = rate.hz().unwrap();
+            assert!(
+                hz == multiplier * 44_100 || hz == multiplier * 48_000,
+                "code {code}: {label} is not {hz} Hz"
+            );
+        }
     }
 
     #[test]

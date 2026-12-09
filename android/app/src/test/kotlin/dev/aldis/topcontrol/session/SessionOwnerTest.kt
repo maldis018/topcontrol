@@ -109,6 +109,16 @@ class SessionOwnerTest {
         assertEquals(Note.Lost("heartbeat failed"), view.note)
     }
 
+    /** A change of sample rate is logged as the DAC reported it, and a repeat isn't. */
+    @Test
+    fun sampleRateChangesAreLogged() {
+        val link = connected()
+        link.events.onChanged(state(-30.0).copy(sampleRate = "DSD1024", sampleRateHz = 45_158_400u))
+        link.events.onChanged(state(-31.0).copy(sampleRate = "DSD1024", sampleRateHz = 45_158_400u))
+        scheduler.drain()
+        assertEquals(listOf("DAC reports sample rate DSD1024 (45158400 Hz)"), logs)
+    }
+
     /** Every end is logged with its reason, so one the screen later replaces isn't lost. */
     @Test
     fun endLogsTheReason() {
