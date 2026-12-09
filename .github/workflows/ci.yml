@@ -187,6 +187,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # Keep in step with compileSdk and ndkVersion in android/app/build.gradle.kts.
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;30.0.16248370

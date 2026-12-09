@@ -8,6 +8,8 @@ plugins {
 
 android {
     namespace = "dev.aldis.topcontrol"
+    // The CI job android (apk) installs this platform and NDK: change
+    // .github/workflows/ci.yml with them.
     compileSdk = 37
     ndkVersion = "30.0.16248370"
 
@@ -55,8 +57,11 @@ val repoRoot: File = (System.getenv("TOPCTL_REPO_ROOT")?.takeIf { it.isNotBlank(
 val hostCargoHome: String = (System.getenv("CARGO_HOME")?.takeIf { it.isNotBlank() }?.let(::File)
     ?: File(System.getProperty("user.home"), ".cargo")).canonicalPath
 val hostCargo: String = System.getenv("CARGO")?.takeIf { it.isNotBlank() } ?: "$hostCargoHome/bin/cargo"
+// Every workspace crate, not just topctl-android's dependencies today, so a
+// new dependency can't leave a stale library up to date. Cargo itself
+// decides what to rebuild.
 val rustSources = fileTree(repoRoot) {
-    include("Cargo.toml", "Cargo.lock", "crates/topctl-android/**", "crates/topctl-device/**", "crates/topctl-proto/**")
+    include("Cargo.toml", "Cargo.lock", "crates/**", ".cargo/**", "rust-toolchain*")
     exclude("**/target/**")
 }
 
@@ -215,6 +220,8 @@ androidComponents {
             manifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
             stamp.set(layout.buildDirectory.file("safety/${variant.name}-merged-manifest.ok"))
         }
-        tasks.matching { it.name == "package$name" }.configureEach { dependsOn(manifestCheck) }
+        // Both packagings: the APK and the app bundle.
+        val packaging = setOf("package$name", "package${name}Bundle")
+        tasks.matching { it.name in packaging }.configureEach { dependsOn(manifestCheck) }
     }
 }
