@@ -30,8 +30,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.aldis.topcontrol.R
 import dev.aldis.topcontrol.ffi.VolumeLimits
-import dev.aldis.topcontrol.ffi.defaultLimits
-import dev.aldis.topcontrol.ffi.firstRunLimits
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -50,6 +48,8 @@ private sealed interface SaveResult {
 @Composable
 fun LimitsScreen(
     saved: VolumeLimits,
+    defaults: VolumeLimits,
+    suggestedFor: (Double) -> VolumeLimits,
     currentVolumeDb: Double?,
     onSave: suspend (VolumeLimits) -> VolumeLimits,
     onBack: () -> Unit,
@@ -107,17 +107,14 @@ fun LimitsScreen(
             ) { Text(stringResource(R.string.limits_save)) }
             OutlinedButton(
                 onClick = {
-                    // Only the ceiling: the floor stays as the user set it (saving
-                    // keeps the two in order).
-                    if (currentVolumeDb != null) {
-                        draft = withCeilingOf(draft, firstRunLimits(currentVolumeDb))
-                    }
+                    // The ceiling only, unless the floor would end up too close to it.
+                    if (currentVolumeDb != null) draft = withCeilingOf(draft, suggestedFor(currentVolumeDb))
                     result = null
                 },
                 enabled = currentVolumeDb != null,
             ) { Text(stringResource(R.string.limits_use_current)) }
             OutlinedButton(onClick = {
-                draft = defaultLimits()
+                draft = defaults
                 result = null
             }) { Text(stringResource(R.string.limits_reset)) }
             when (val r = result) {

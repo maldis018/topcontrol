@@ -180,6 +180,17 @@ enum class LimitsSaved { AS_ASKED, ADJUSTED }
 fun limitsSavedAs(asked: VolumeLimits, stored: VolumeLimits): LimitsSaved =
     if (asked == stored) LimitsSaved.AS_ASKED else LimitsSaved.ADJUSTED
 
-/** [draft] with the ceiling of [suggested] and its own floor: "use the current volume as the ceiling" doesn't touch the floor. */
+/**
+ * [draft] with the ceiling of [suggested]. The draft's floor stays while it is
+ * still at least 1 dB below that ceiling; otherwise (the DAC is at or just
+ * above the floor, or below it) the floor comes from [suggested] as well, since
+ * saving would squeeze a floor that close into a 1 dB window.
+ */
 fun withCeilingOf(draft: VolumeLimits, suggested: VolumeLimits): VolumeLimits =
-    draft.copy(ceilingDb = suggested.ceilingDb)
+    VolumeLimits(
+        floorDb = if (draft.floorDb <= suggested.ceilingDb - MIN_LIMIT_GAP_DB) draft.floorDb else suggested.floorDb,
+        ceilingDb = suggested.ceilingDb,
+    )
+
+/** The closest the floor and ceiling can be (the bridge keeps them this far apart). */
+private const val MIN_LIMIT_GAP_DB = 1.0

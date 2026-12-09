@@ -280,6 +280,17 @@ class NoteMappingTest {
         assertEquals(VolumeLimits(-45.0, -10.0), withCeilingOf(VolumeLimits(-45.0, -20.0), VolumeLimits(-60.0, -10.0)))
     }
 
+    /** A floor that would sit within 1 dB of the new ceiling, or above it, moves with it instead of being squeezed on save. */
+    @Test
+    fun suggestedCeilingMovesAFloorThatIsTooClose() {
+        val suggested = VolumeLimits(-110.0, -70.0)
+        // The DAC is below the user's floor: the floor would be above the ceiling.
+        assertEquals(suggested, withCeilingOf(VolumeLimits(-60.0, -20.0), suggested))
+        // Closer than 1 dB counts as too close; exactly 1 dB doesn't.
+        assertEquals(suggested, withCeilingOf(VolumeLimits(-70.5, -20.0), suggested))
+        assertEquals(VolumeLimits(-71.0, -70.0), withCeilingOf(VolumeLimits(-71.0, -20.0), suggested))
+    }
+
     /** A save that came back different says so. */
     @Test
     fun savedLimitsAreAdjustedWhenTheyDiffer() {

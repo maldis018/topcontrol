@@ -90,6 +90,7 @@
     <string name="limits_problem_unreadable">Your saved volume limits could not be read, so the defaults are in use. The default ceiling may be louder than the one you chose, so check your limits.</string>
     <string name="limits_problem_check">Check limits</string>
     <string name="limits_problem_dismiss">Dismiss</string>
+    <string name="limits_problem_dismiss_failed">The warning could not be cleared. Try again.</string>
     <string name="limits_save_failed">Could not save the limits.</string>
 
     <!-- About -->

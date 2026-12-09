@@ -223,6 +223,44 @@ class LimitsStoreTest {
         assertEquals(null, withStore(file) { it.problem.value })
     }
 
+    /** The defaults and the suggestion for a volume come from the bridge when it is there. */
+    @Test
+    fun defaultsAndSuggestionsComeFromTheBridge() {
+        val limits = LimitsStore.open(store, ::fakeNormalize, { DEFAULTS }, firstRun = { VolumeLimits(it - 40.0, it) })
+        assertEquals(DEFAULTS, limits.defaults)
+        assertEquals(VolumeLimits(-75.0, -35.0), limits.suggestedFor(-35.0))
+    }
+
+    /** Without the native library the screen's own buttons still work, on fixed values, instead of crashing. */
+    @Test
+    fun missingNativeLibraryStillGivesDefaultsAndSuggestions() {
+        val missing = { _: Double -> throw UnsatisfiedLinkError("libtopctl_android.so") }
+        val limits = LimitsStore.open(store, ::fakeNormalize, { throw UnsatisfiedLinkError("x") }, firstRun = missing)
+        assertEquals(VolumeLimits(-60.0, -20.0), limits.defaults)
+        assertEquals(limits.defaults, limits.suggestedFor(-35.0))
+        val working = LimitsStore.open(store, ::fakeNormalize, { DEFAULTS }, firstRun = missing)
+        assertEquals(DEFAULTS, working.suggestedFor(-35.0))
+    }
+
+    /** A dismissal that can't be saved is logged, as well as thrown. */
+    @Test
+    fun failedAcknowledgeIsLogged() {
+        val flagged = object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = flowOf(
+                androidx.datastore.preferences.core.preferencesOf(
+                    androidx.datastore.preferences.core.booleanPreferencesKey("limits_reset") to true,
+                ),
+            )
+
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                throw IOException("disk full")
+        }
+        val logs = mutableListOf<String>()
+        val limits = open(flagged, logs::add)
+        assertThrows(IOException::class.java) { runBlocking { limits.acknowledge() } }
+        assertTrue(logs.single().contains("disk full"))
+    }
+
     /** Saving limits settles a problem, and so does the user dismissing it. */
     @Test
     fun savingOrAcknowledgingClearsTheProblem() {

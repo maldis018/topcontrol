@@ -3,6 +3,7 @@ package dev.aldis.topcontrol.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -23,18 +24,21 @@ fun TopControlRoot(session: SessionOwner, limitsStore: LimitsStore, views: State
     val limits by limitsStore.limits.collectAsStateWithLifecycle()
     val limitsProblem by limitsStore.problem.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    var dismissFailed by remember { mutableStateOf(false) }
     var screen by rememberSaveable { mutableStateOf(Screen.MAIN) }
     when (screen) {
         Screen.MAIN -> MainScreen(
             view = view,
             limits = limits,
             limitsProblem = limitsProblem,
+            limitsProblemDismissFailed = dismissFailed,
             onDismissLimitsProblem = {
                 scope.launch {
-                    try {
+                    dismissFailed = try {
                         limitsStore.acknowledge()
+                        false
                     } catch (e: IOException) {
-                        // Still shown; the user can try again.
+                        true // The store logged it; the card says so and can be tried again.
                     }
                 }
             },
@@ -44,6 +48,8 @@ fun TopControlRoot(session: SessionOwner, limitsStore: LimitsStore, views: State
         )
         Screen.LIMITS -> LimitsScreen(
             saved = limits,
+            defaults = limitsStore.defaults,
+            suggestedFor = limitsStore::suggestedFor,
             currentVolumeDb = view.device?.volumeDb,
             onSave = { asked ->
                 limitsStore.set(asked)

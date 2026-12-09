@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.preferencesOf
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.ffi.defaultLimits
+import dev.aldis.topcontrol.ffi.firstRunLimits
 import dev.aldis.topcontrol.ffi.normalizedLimits
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,12 +61,27 @@ class LimitsStore private constructor(
     private val normalize: (VolumeLimits) -> VolumeLimits,
     initial: VolumeLimits,
     initialProblem: LimitsProblem?,
+    /** The default limits, or fixed values if the native library can't be called. */
+    val defaults: VolumeLimits,
+    private val firstRun: (Double) -> VolumeLimits,
+    private val log: (String) -> Unit,
 ) {
     private val current = MutableStateFlow(initial)
     val limits: StateFlow<VolumeLimits> = current.asStateFlow()
 
     private val trouble = MutableStateFlow(initialProblem)
     val problem: StateFlow<LimitsProblem?> = trouble.asStateFlow()
+
+    /**
+     * The limits to suggest when the DAC is at [volumeDb] (the ceiling at that
+     * level, the floor well below), or [defaults] if the native library can't be called.
+     */
+    fun suggestedFor(volumeDb: Double): VolumeLimits = try {
+        firstRun(volumeDb)
+    } catch (e: LinkageError) {
+        log("native library unavailable, suggesting the defaults: $e")
+        defaults
+    }
 
     // One save at a time, so the file and [limits] end up on the same value.
     private val saving = Mutex()
@@ -79,7 +95,10 @@ class LimitsStore private constructor(
             try {
                 store.edit { it.remove(RESET_FLAG) }
             } catch (e: IOException) {
-                if (trouble.value == LimitsProblem.RESET) throw e
+                if (trouble.value == LimitsProblem.RESET) {
+                    log("could not clear the limits reset warning: $e")
+                    throw e
+                }
             }
             trouble.value = null
         }
@@ -127,6 +146,7 @@ class LimitsStore private constructor(
             normalize: (VolumeLimits) -> VolumeLimits = ::normalizedLimits,
             defaults: () -> VolumeLimits = ::defaultLimits,
             log: (String) -> Unit = {},
+            firstRun: (Double) -> VolumeLimits = ::firstRunLimits,
         ): LimitsStore {
             val store = PreferenceDataStoreFactory.create(
                 corruptionHandler = ReplaceFileCorruptionHandler {
@@ -136,7 +156,7 @@ class LimitsStore private constructor(
                 scope = scope,
                 produceFile = { file },
             )
-            return open(store, normalize, defaults, log)
+            return open(store, normalize, defaults, log, firstRun)
         }
 
         /**
@@ -155,6 +175,7 @@ class LimitsStore private constructor(
             normalize: (VolumeLimits) -> VolumeLimits = ::normalizedLimits,
             defaults: () -> VolumeLimits = ::defaultLimits,
             log: (String) -> Unit = {},
+            firstRun: (Double) -> VolumeLimits = ::firstRunLimits,
         ): LimitsStore {
             var problem: LimitsProblem? = null
             val saved = try {
@@ -165,15 +186,16 @@ class LimitsStore private constructor(
                 emptyPreferences()
             }
             if (problem == null && saved[RESET_FLAG] == true) problem = LimitsProblem.RESET
+            var d = FALLBACK
             val initial = try {
-                val d = defaults()
+                d = defaults()
                 normalize(VolumeLimits(saved[FLOOR] ?: d.floorDb, saved[CEILING] ?: d.ceilingDb))
             } catch (e: LinkageError) {
                 log("native library unavailable, using fixed limits: $e")
                 problem = LimitsProblem.UNREADABLE
                 FALLBACK
             }
-            return LimitsStore(store, normalize, initial, problem)
+            return LimitsStore(store, normalize, initial, problem, d, firstRun, log)
         }
     }
 }

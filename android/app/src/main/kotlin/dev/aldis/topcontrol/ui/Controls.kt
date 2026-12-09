@@ -88,7 +88,7 @@ private fun statusText(status: Status): String = stringResource(
  * (whose ceiling may be louder than the user chose) are in force.
  */
 @Composable
-fun LimitsProblemCard(problem: LimitsProblem, onCheck: () -> Unit, onDismiss: () -> Unit) {
+fun LimitsProblemCard(problem: LimitsProblem, dismissFailed: Boolean, onCheck: () -> Unit, onDismiss: () -> Unit) {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -97,6 +97,9 @@ fun LimitsProblemCard(problem: LimitsProblem, onCheck: () -> Unit, onDismiss: ()
                 ),
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
+            if (dismissFailed) {
+                Text(stringResource(R.string.limits_problem_dismiss_failed), color = MaterialTheme.colorScheme.onErrorContainer)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onCheck) { Text(stringResource(R.string.limits_problem_check)) }
                 OutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.limits_problem_dismiss)) }

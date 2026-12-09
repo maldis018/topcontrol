@@ -40,6 +40,7 @@ fun MainScreen(
     view: SessionView,
     limits: VolumeLimits,
     limitsProblem: LimitsProblem?,
+    limitsProblemDismissFailed: Boolean,
     onDismissLimitsProblem: () -> Unit,
     session: SessionOwner,
     onOpenLimits: () -> Unit,
@@ -87,7 +88,7 @@ fun MainScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (limitsProblem != null) {
-                LimitsProblemCard(limitsProblem, onCheck = onOpenLimits, onDismiss = onDismissLimitsProblem)
+                LimitsProblemCard(limitsProblem, limitsProblemDismissFailed, onCheck = onOpenLimits, onDismiss = onDismissLimitsProblem)
             }
             StatusCard(view, enabled, onConnect = session::connect)
             VolumeCard(
