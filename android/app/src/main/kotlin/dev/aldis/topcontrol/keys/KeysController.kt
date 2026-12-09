@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
+import android.view.ViewTreeObserver
 import android.widget.Toast
 import dev.aldis.topcontrol.R
 import dev.aldis.topcontrol.TopControlApp
@@ -42,8 +43,9 @@ import kotlinx.coroutines.launch
  * [KeyService]. Everything runs on the main thread; DAC writes go through
  * the app's SessionOwner, never anywhere else.
  *
- * It follows the app's visibility through ActivityLifecycleCallbacks, so
- * the activity only has to forward its key events ([onKeyEvent]).
+ * It follows the app's visibility (and its window's focus, for the hold)
+ * through ActivityLifecycleCallbacks, so the activity only has to forward
+ * its key events ([onKeyEvent]).
  *
  * Where media plays is re-checked on every audio change it hears of:
  * output devices added or removed, the system audio route changing
@@ -73,7 +75,8 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     private var startedActivities = 0
     private var shownActivity: Activity? = null
     private val routeOnDac = MutableStateFlow(false)
-    private val media = AndroidMediaVolume(audio, ::dacReady)
+    private val media = AndroidMediaVolume(audio, ::dacReady, ::appFocused)
+    private val focus = ViewTreeObserver.OnWindowFocusChangeListener { has -> if (has) hold.onFocusGained() }
 
     private val writes = object : VolumeWrites {
         override fun volumeStep(steps: Int) = app.session.volumeStep(steps)
@@ -150,6 +153,8 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     private fun e50() = usb.deviceList.values.firstOrNull { it.vendorId == E50.VENDOR_ID && it.productId == E50.PRODUCT_ID }
 
     private fun dacReady(): Boolean = e50()?.let(usb::hasPermission) ?: false
+
+    private fun appFocused(): Boolean = shownActivity?.hasWindowFocus() ?: false
 
     /** Re-checks where media plays; true when the keys go to the DAC. */
     private fun recheckRoute(): Boolean {
@@ -240,10 +245,12 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
 
     override fun onActivityStarted(activity: Activity) {
         shownActivity = activity
+        activity.window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(focus)
         if (startedActivities++ == 0) wiring.onVisible(true)
     }
 
     override fun onActivityStopped(activity: Activity) {
+        activity.window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(focus)
         if (shownActivity === activity) shownActivity = null
         if (--startedActivities == 0) wiring.onVisible(false)
     }

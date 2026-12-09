@@ -16,6 +16,13 @@ interface MediaVolume {
      */
     fun routeIsDac(): Boolean
 
+    /**
+     * The app's window has input focus. Some phones (OxygenOS) only let an
+     * app change media volume then, so a raise without focus that has no
+     * effect says nothing about later tries with it.
+     */
+    fun appFocused(): Boolean
+
     /** The volume is fixed on this device or route, so there's nothing to set. */
     fun isFixed(): Boolean
 
@@ -62,8 +69,11 @@ enum class HoldStatus {
     /** Media volume only rose part of the way (Android or the phone held it). */
     SYSTEM_HELD,
 
-    /** Setting media volume had no effect at all (refused by Android or the phone). Not tried again until the app restarts. */
+    /** Setting media volume had no effect at all, with the app in focus (refused by Android or the phone). Not tried again until the app restarts. */
     UNSUPPORTED,
+
+    /** Setting media volume had no effect while the app didn't have focus (in the background, or under a dialog). Tried again when it gets focus. */
+    NOT_FOCUSED,
 
     /** The DAC couldn't be lowered first (or the result didn't cover the raise), so media volume was left alone. */
     NOT_LOWERED,
@@ -100,9 +110,13 @@ enum class HoldStatus {
  * volume ends below the maximum, the hold replaces the held request with
  * the index it got, so no raise is left pending for later, and turns the
  * DAC back up by what media volume didn't rise. If the raise had no effect
- * at all (some phones, OxygenOS for one, refuse volume changes from apps;
- * safe volume also refuses outright), it isn't tried again until the app
- * restarts, so the DAC isn't lowered and restored on every plug-in.
+ * at all with the app in focus (some phones refuse volume changes from
+ * apps; safe volume also refuses outright), it isn't tried again until the
+ * app restarts, so the DAC isn't lowered and restored on every plug-in.
+ * OxygenOS only allows the change while the app has focus, so a raise
+ * with no effect without focus (plugged in with the app in the background,
+ * or under the notification-permission dialog) is tried once more when the
+ * app's window next gets focus ([onFocusGained]).
  *
  * Main thread only; [main] brings the lowering's result back to it.
  */
@@ -120,12 +134,14 @@ class MediaVolumeHold(
             HoldStatus.SYSTEM_HELD,
             HoldStatus.NOT_LOWERED,
             HoldStatus.INTERRUPTED,
+            HoldStatus.NOT_FOCUSED,
             HoldStatus.UNMEASURED,
         )
     }
 
     private var tried = false
     private var unsupported = false
+    private var retryOnFocus = false
     private var busy = false
 
     var status = HoldStatus.OFF_ROUTE
@@ -136,6 +152,7 @@ class MediaVolumeHold(
         if (!media.dacReady()) {
             // The attach ended; the next one gets its own try.
             tried = false
+            retryOnFocus = false
             set(HoldStatus.OFF_ROUTE)
             return
         }
@@ -146,6 +163,18 @@ class MediaVolumeHold(
             tried = true
             attempt()
         }
+    }
+
+    /**
+     * The app's window got focus. After a raise that had no effect without
+     * focus, this attach's try is made again, once.
+     */
+    fun onFocusGained() {
+        if (!retryOnFocus) return
+        retryOnFocus = false
+        tried = false
+        set(HoldStatus.BELOW_MAX)
+        onAudioChanged()
     }
 
     private fun refresh() {
@@ -203,6 +232,7 @@ class MediaVolumeHold(
             return
         }
         val max = media.maxIndex()
+        val focused = media.appFocused()
         media.setToMax()
         val reached = media.index()
         if (reached >= max) {
@@ -216,9 +246,12 @@ class MediaVolumeHold(
         // calls SoundDoseHelper.invalidatePendingVolumeCommand() before its own
         // safe-volume check, so setting the index it got drops the held raise.
         media.setIndex(reached)
-        if (reached <= from) {
+        if (reached <= from && focused) {
             unsupported = true
             set(HoldStatus.UNSUPPORTED)
+        } else if (reached <= from) {
+            retryOnFocus = true
+            set(HoldStatus.NOT_FOCUSED)
         } else {
             set(HoldStatus.SYSTEM_HELD)
         }
@@ -253,6 +286,7 @@ fun holdMessage(status: HoldStatus): Int? = when (status) {
     HoldStatus.UNSUPPORTED -> R.string.keys_hold_unsupported
     HoldStatus.NOT_LOWERED -> R.string.keys_hold_not_lowered
     HoldStatus.INTERRUPTED -> R.string.keys_hold_interrupted
+    HoldStatus.NOT_FOCUSED -> R.string.keys_hold_not_focused
     HoldStatus.UNMEASURED -> R.string.keys_hold_unmeasured
     HoldStatus.BELOW_MAX -> R.string.keys_hold_below_max
     HoldStatus.OFF_ROUTE, HoldStatus.AT_MAX, HoldStatus.RAISING, HoldStatus.FIXED -> null

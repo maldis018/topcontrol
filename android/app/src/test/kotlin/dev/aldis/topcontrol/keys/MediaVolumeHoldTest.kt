@@ -15,6 +15,7 @@ import org.junit.Test
  */
 class FakeMediaVolume : MediaVolume {
     var ready = true
+    var focused = true
     var onDac = true
     var fixed = false
     var level = 8
@@ -28,6 +29,8 @@ class FakeMediaVolume : MediaVolume {
     override fun dacReady() = ready
 
     override fun routeIsDac() = ready && onDac
+
+    override fun appFocused() = focused
 
     override fun isFixed() = fixed
 
@@ -245,8 +248,8 @@ class MediaVolumeHoldTest {
     }
 
     /**
-     * A raise with no effect at all (OxygenOS refusing apps, or safe
-     * volume refusing outright): nothing left pending, the DAC back where
+     * A raise with no effect at all with the app in focus (a phone
+     * refusing apps, or safe volume refusing outright): nothing left pending, the DAC back where
      * it was, the user told, and no lower and raise on later plug-ins.
      */
     @Test
@@ -262,6 +265,77 @@ class MediaVolumeHoldTest {
         attach()
         assertEquals(1, dac.lowerings.size)
         assertEquals(HoldStatus.UNSUPPORTED, hold.status)
+    }
+
+    /**
+     * A raise with no effect while the app lacked focus (OxygenOS under the
+     * notification-permission dialog, or in the background): the DAC goes
+     * back up, nobody is toasted, and the try is made once more when the
+     * window gets focus.
+     */
+    @Test
+    fun noEffectWithoutFocusRetriesOnFocus() {
+        media.heldAt = 8
+        media.focused = false
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        assertEquals(HoldStatus.NOT_FOCUSED, hold.status)
+        assertFalse(hold.status.gaveUp())
+        assertEquals(listOf(-30.0), dac.restores)
+        hold.onAudioChanged()
+        assertEquals(1, dac.lowerings.size)
+        assertEquals(HoldStatus.NOT_FOCUSED, hold.status)
+        media.heldAt = null
+        media.focused = true
+        hold.onFocusGained()
+        assertEquals(2, dac.lowerings.size)
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        assertEquals(HoldStatus.AT_MAX, hold.status)
+    }
+
+    /** The retry on focus happens once: a later drop isn't fought when focus comes back again. */
+    @Test
+    fun focusRetryIsOnce() {
+        media.heldAt = 8
+        media.focused = false
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        media.heldAt = null
+        hold.onFocusGained()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        media.level = 8
+        hold.onAudioChanged()
+        hold.onFocusGained()
+        assertEquals(2, dac.lowerings.size)
+        assertEquals(HoldStatus.BELOW_MAX, hold.status)
+    }
+
+    /** Focus with no failed try pending does nothing. */
+    @Test
+    fun focusAloneDoesNotTry() {
+        media.level = 16
+        attach()
+        media.level = 8
+        hold.onAudioChanged()
+        hold.onFocusGained()
+        assertTrue(dac.lowerings.isEmpty())
+    }
+
+    /** A retry waiting for focus ends with the attach; the next attach's own try settles it. */
+    @Test
+    fun focusRetryEndsWithTheAttach() {
+        media.heldAt = 8
+        media.focused = false
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        detach()
+        media.heldAt = null
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        media.level = 8
+        hold.onAudioChanged()
+        hold.onFocusGained()
+        assertEquals(2, dac.lowerings.size)
     }
 
     /** A restore that would land under the floor is skipped, since setVolumeDb would go to the floor (louder) instead. */
@@ -368,7 +442,7 @@ class HoldStatusTest {
     /** Every state the hold can stop in below the maximum has a message for the help text. */
     @Test
     fun everyStateBelowTheMaximumIsExplained() {
-        for (s in HoldStatus.entries.filter { it.gaveUp() } + HoldStatus.BELOW_MAX) {
+        for (s in HoldStatus.entries.filter { it.gaveUp() } + HoldStatus.BELOW_MAX + HoldStatus.NOT_FOCUSED) {
             assertTrue(s.name, holdMessage(s) != null)
         }
     }

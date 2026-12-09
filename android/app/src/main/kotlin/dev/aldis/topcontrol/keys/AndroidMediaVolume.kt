@@ -11,6 +11,7 @@ import android.util.Log
 class AndroidMediaVolume(
     private val audio: AudioManager,
     private val ready: () -> Boolean,
+    private val focused: () -> Boolean,
 ) : MediaVolume {
     companion object {
         private const val TAG = "MediaVolume"
@@ -30,6 +31,8 @@ class AndroidMediaVolume(
     fun keysOnDac(): Boolean = DacRoute.keysOnDac(Build.VERSION.SDK_INT, ready(), outputs(), ::mediaIds)
 
     override fun dacReady(): Boolean = ready()
+
+    override fun appFocused(): Boolean = focused()
 
     override fun routeIsDac(): Boolean = dacOutput() != null
 
