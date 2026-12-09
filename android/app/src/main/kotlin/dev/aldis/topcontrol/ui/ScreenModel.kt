@@ -1,0 +1,175 @@
+package dev.aldis.topcontrol.ui
+
+import dev.aldis.topcontrol.ffi.DecodeMode
+import dev.aldis.topcontrol.ffi.Input
+import dev.aldis.topcontrol.ffi.Output
+import dev.aldis.topcontrol.ffi.PeqPreset
+import dev.aldis.topcontrol.ffi.VolumeLimit
+import dev.aldis.topcontrol.ffi.VolumeLimits
+import dev.aldis.topcontrol.ffi.VolumeOutcome
+import dev.aldis.topcontrol.session.Note
+import dev.aldis.topcontrol.session.Phase
+import dev.aldis.topcontrol.session.SessionView
+import kotlin.math.roundToLong
+
+// What the screen decides, as plain functions of the session's view, so the
+// rules (which controls are enabled, when the volume reads as a warning,
+// which options the DAC offers) are tested on the JVM. The Compose code
+// only draws what these return.
+
+/** The connection state the status area shows. */
+enum class Status { NO_DEVICE, NEEDS_PERMISSION, CONNECTING, CONNECTED, STANDBY, DISCONNECTED }
+
+fun statusOf(view: SessionView): Status = when (view.phase) {
+    Phase.NO_DEVICE -> Status.NO_DEVICE
+    Phase.NEEDS_PERMISSION -> Status.NEEDS_PERMISSION
+    Phase.CONNECTING -> Status.CONNECTING
+    Phase.DISCONNECTED -> Status.DISCONNECTED
+    Phase.CONNECTED -> if (view.device?.powered == false) Status.STANDBY else Status.CONNECTED
+}
+
+/** Which controls respond. The bridge still refuses anything the DAC can't do. */
+data class Enabled(
+    /** The Connect button: a DAC is attached and no session is open. */
+    val connect: Boolean,
+    /** The slider and the step buttons. */
+    val volume: Boolean,
+    val mute: Boolean,
+    /** Standby and Wake: the one control that works in standby. */
+    val power: Boolean,
+    /** Input, output and PEQ. */
+    val choices: Boolean,
+)
+
+fun enabledFor(view: SessionView): Enabled {
+    val status = statusOf(view)
+    val live = status == Status.CONNECTED
+    // In DAC mode the DAC fixes its level and refuses volume writes.
+    val fixed = view.device?.decodeMode == DecodeMode.Dac
+    return Enabled(
+        connect = status == Status.NEEDS_PERMISSION || status == Status.DISCONNECTED,
+        volume = live && !fixed,
+        mute = live,
+        power = live || status == Status.STANDBY,
+        choices = live,
+    )
+}
+
+/** What sits under the big volume number. */
+enum class VolumeHint { NONE, NOT_CONNECTED, STANDBY, MUTED, OUTSIDE_LIMITS, FIXED_LEVEL }
+
+/**
+ * The volume readout. [db] is null with no device. [outside] turns the
+ * number to the warning color; [hintIsWarning] does the same for the line
+ * under it.
+ */
+data class VolumeReadout(val db: Double?, val outside: Boolean, val hint: VolumeHint) {
+    val hintIsWarning: Boolean get() = hint == VolumeHint.STANDBY || hint == VolumeHint.MUTED || hint == VolumeHint.OUTSIDE_LIMITS
+}
+
+/** Within this of a limit still counts as inside it, as on the desktop. */
+private const val LIMIT_TOLERANCE_DB = 0.01
+
+/** Whether [db] is above the ceiling or below the floor. */
+fun isOutsideLimits(db: Double, limits: VolumeLimits): Boolean =
+    db > limits.ceilingDb + LIMIT_TOLERANCE_DB || db < limits.floorDb - LIMIT_TOLERANCE_DB
+
+/**
+ * The readout for [view]. [shownDb] is the level to show in place of the
+ * DAC's own (the slider's drag, or a request not yet answered), or null.
+ * The hint says the most important thing first, in the desktop app's order:
+ * not connected, standby, muted, outside the limits, DAC mode.
+ */
+fun volumeReadout(view: SessionView, limits: VolumeLimits, shownDb: Double?): VolumeReadout {
+    val device = view.device ?: return VolumeReadout(null, outside = false, hint = VolumeHint.NOT_CONNECTED)
+    val db = shownDb ?: device.volumeDb
+    val outside = isOutsideLimits(db, limits)
+    val hint = when {
+        !device.powered -> VolumeHint.STANDBY
+        device.muted -> VolumeHint.MUTED
+        outside -> VolumeHint.OUTSIDE_LIMITS
+        device.decodeMode == DecodeMode.Dac -> VolumeHint.FIXED_LEVEL
+        else -> VolumeHint.NONE
+    }
+    return VolumeReadout(db, outside, hint)
+}
+
+/**
+ * Volume requests made from the slider that the session hasn't answered.
+ * Every request ends in exactly one new note, and [noteSeq][SessionView.noteSeq]
+ * goes up by one per note, so [requests] requests made from [baseSeq] on are
+ * all answered once the count has moved [requests] past [baseSeq]. [db] is
+ * the latest one.
+ */
+data class PendingVolume(val db: Double, val baseSeq: Long, val requests: Int) {
+    fun isOpen(noteSeq: Long): Boolean = noteSeq - baseSeq < requests
+}
+
+/** The pending requests after the user releases the slider at [db]. */
+fun requestVolume(previous: PendingVolume?, db: Double, noteSeq: Long): PendingVolume {
+    val open = previous?.takeIf { it.isOpen(noteSeq) }
+    return PendingVolume(db, open?.baseSeq ?: noteSeq, (open?.requests ?: 0) + 1)
+}
+
+/**
+ * The level the slider and readout show: the latest request until every
+ * request has been answered, then the DAC's own level. This keeps the thumb
+ * where the user left it instead of jumping back while writes are in
+ * flight (including a second release before the first answer), and never
+ * leaves it there after a refusal or a reconnect.
+ */
+fun shownVolume(pending: PendingVolume?, noteSeq: Long): Double? =
+    pending?.takeIf { it.isOpen(noteSeq) }?.db
+
+/** The DAC's volume scale: 0.5 dB steps down to -50 dB, 1 dB below, within -99 to 0. */
+fun snapToScale(db: Double): Double {
+    val clamped = db.coerceIn(-99.0, 0.0)
+    return if (clamped >= -50.0) (clamped * 2).roundToLong() / 2.0 else clamped.roundToLong().toDouble()
+}
+
+// The raw value of each option is its position: bit n of the DAC's option
+// mask says option n is offered (the same as the desktop app's lists).
+private val INPUTS = listOf(Input.Usb, Input.Optical, Input.Coaxial, Input.Bluetooth)
+private val OUTPUTS = listOf(Output.Rca, Output.Trs, Output.Both)
+
+// The DAC's own option mask for presets isn't used by the desktop app
+// either: all four are listed and the bridge refuses a preset it can't set.
+private val PEQ_PRESETS = listOf(PeqPreset.Off, PeqPreset.Eq1, PeqPreset.Eq2, PeqPreset.Eq3)
+
+private fun <T> offered(all: List<T>, mask: UInt, current: T): List<T> {
+    val listed = all.filterIndexed { raw, option -> option == current || (mask and (1u shl raw)) != 0u }
+    // A value this version doesn't know isn't in the list; it is still the setting.
+    return if (current in all) listed else listed + current
+}
+
+/** The inputs the DAC offers, plus the current one even if the mask leaves it out or it is unknown. */
+fun offeredInputs(current: Input, mask: UInt): List<Input> = offered(INPUTS, mask, current)
+
+fun offeredOutputs(current: Output, mask: UInt): List<Output> = offered(OUTPUTS, mask, current)
+
+fun peqPresets(current: PeqPreset): List<PeqPreset> = if (current in PEQ_PRESETS) PEQ_PRESETS else PEQ_PRESETS + current
+
+/** Which way a volume outcome reads. */
+enum class VolumeNote { SET, UNCHANGED, AT_CEILING, AT_FLOOR, JUMP_CUT }
+
+fun volumeNoteOf(outcome: VolumeOutcome): VolumeNote = when (outcome.limited) {
+    VolumeLimit.CEILING -> VolumeNote.AT_CEILING
+    VolumeLimit.FLOOR -> VolumeNote.AT_FLOOR
+    VolumeLimit.JUMP -> VolumeNote.JUMP_CUT
+    null -> if (outcome.sent) VolumeNote.SET else VolumeNote.UNCHANGED
+}
+
+/**
+ * Outcomes of what the user just did show briefly (a snackbar). The rest
+ * describe the connection and stay in the status area while they hold.
+ */
+fun isBrief(note: Note): Boolean = when (note) {
+    is Note.Stepped, is Note.SettingApplied, is Note.StepRefused, is Note.StepFailed -> true
+    is Note.ConnectFailed, is Note.Lost, Note.Unplugged, Note.PermissionDenied, Note.ClosedWhenIdle -> false
+}
+
+/** How a saved pair of limits compares with what the user asked for. */
+enum class LimitsSaved { AS_ASKED, ADJUSTED }
+
+fun limitsSavedAs(asked: VolumeLimits, stored: VolumeLimits): LimitsSaved =
+    if (asked == stored) LimitsSaved.AS_ASKED else LimitsSaved.ADJUSTED
