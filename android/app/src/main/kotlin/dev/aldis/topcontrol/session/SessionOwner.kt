@@ -37,6 +37,10 @@ class SessionOwner(
     private var visible = false
     private var link: DacLink? = null
     private var linkTarget: DacTarget? = null
+
+    // The device of the link that ended last, so a detach broadcast that
+    // arrives after the link already failed can still be matched to it.
+    private var endedTarget: DacTarget? = null
     private var generation = 0L
     private var liveGeneration = -1L
     private var idleClose: Cancelable? = null
@@ -78,12 +82,18 @@ class SessionOwner(
      */
     fun onAttached() = scheduler.execute { ensure(askPermission = false) }
 
-    /** The detach broadcast, with the device path it names. */
+    /**
+     * The detach broadcast, with the device path it names. An unplug often
+     * shows up first as a failed transfer that ends the link; when the
+     * broadcast then names that link's device, the screen says the DAC was
+     * unplugged instead of showing the transfer error.
+     */
     fun onDetached(name: String?) = scheduler.execute {
         if (link != null && linkTarget?.name == name) {
-            end(Note.Lost("detached"))
+            end(Note.Unplugged)
         } else if (link == null) {
-            show(view.copy(phase = idlePhase()))
+            val note = if (name != null && endedTarget?.name == name) Note.Unplugged else view.note
+            show(view.copy(phase = idlePhase(), note = note))
         }
     }
 
@@ -183,6 +193,7 @@ class SessionOwner(
     private fun end(note: Note) {
         val l = link
         link = null
+        if (l != null) endedTarget = linkTarget
         linkTarget = null
         liveGeneration = -1L
         idleClose?.cancel()

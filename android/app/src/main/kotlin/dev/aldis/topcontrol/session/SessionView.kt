@@ -34,6 +34,9 @@ sealed interface Note {
 
     data class Lost(val reason: String) : Note
 
+    /** The DAC was unplugged (it may first have shown up as a failed transfer). */
+    data object Unplugged : Note
+
     data object PermissionDenied : Note
 
     data object ClosedWhenIdle : Note

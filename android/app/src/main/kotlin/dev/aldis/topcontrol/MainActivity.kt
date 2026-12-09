@@ -103,6 +103,7 @@ class MainActivity : Activity() {
             is Note.StepFailed -> getString(R.string.note_step_failed, n.reason)
             is Note.ConnectFailed -> getString(R.string.note_connect_failed, n.reason)
             is Note.Lost -> getString(R.string.note_lost, n.reason)
+            Note.Unplugged -> getString(R.string.note_unplugged)
             Note.PermissionDenied -> getString(R.string.note_permission_denied)
             Note.ClosedWhenIdle -> getString(R.string.note_closed_when_idle)
         }

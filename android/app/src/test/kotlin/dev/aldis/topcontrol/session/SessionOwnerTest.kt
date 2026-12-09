@@ -74,8 +74,34 @@ class SessionOwnerTest {
         detach()
         assertEquals(1, link.closed)
         assertEquals(Phase.NO_DEVICE, view.phase)
-        assertEquals(Note.Lost("detached"), view.note)
+        assertEquals(Note.Unplugged, view.note)
         assertNull(view.device)
+    }
+
+    /**
+     * An unplug that first ends the link with a failed transfer, then
+     * arrives as the detach broadcast, reads as an unplug, not as the
+     * transfer error.
+     */
+    @Test
+    fun detachAfterAFailedTransferSaysUnplugged() {
+        val link = connected()
+        link.events.onLost("interrupt OUT transfer failed")
+        scheduler.drain()
+        detach()
+        assertEquals(Phase.NO_DEVICE, view.phase)
+        assertEquals(Note.Unplugged, view.note)
+    }
+
+    /** A detach of another device after our link failed keeps the failure's reason. */
+    @Test
+    fun otherDetachAfterAFailureKeepsTheReason() {
+        val link = connected()
+        link.events.onLost("heartbeat failed")
+        scheduler.drain()
+        owner.onDetached("/dev/bus/usb/001/009")
+        scheduler.drain()
+        assertEquals(Note.Lost("heartbeat failed"), view.note)
     }
 
     /** A detach of some other USB device leaves the session alone. */
@@ -234,7 +260,7 @@ class SessionOwnerTest {
         scheduler.advance(1_000)
         detach()
         scheduler.advance(SessionOwner.IDLE_CLOSE_MS)
-        assertEquals(Note.Lost("detached"), view.note)
+        assertEquals(Note.Unplugged, view.note)
     }
 
     /** Hiding the app with no session open schedules no idle close. */
