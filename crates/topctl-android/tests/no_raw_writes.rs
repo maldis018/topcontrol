@@ -29,8 +29,8 @@ const FORBIDDEN: &[&str] = &[
 /// The only allowed form of a `write(` call.
 const GUARDED_WRITE: &str = "guard::write(";
 
-/// The call to the Kotlin sink; allowed exactly once (in `Device::new`'s
-/// transport closure).
+/// The call to the Kotlin sink; allowed exactly once (in the closure
+/// `Device::with_timings` passes to `callback_transport`).
 const SINK_CALL: &str = "sink.send(";
 
 /// Each `.rs` file under `dir`, with its lines.

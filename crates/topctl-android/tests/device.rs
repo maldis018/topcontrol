@@ -58,6 +58,8 @@ struct FakeDac {
     panic_on: Mutex<Option<u16>>,
     /// Record frames but never answer.
     silent: AtomicBool,
+    /// Answer everything but 0x710C.
+    no_settings: AtomicBool,
 }
 
 impl FakeDac {
@@ -72,6 +74,7 @@ impl FakeDac {
             fail: AtomicBool::new(false),
             panic_on: Mutex::new(None),
             silent: AtomicBool::new(false),
+            no_settings: AtomicBool::new(false),
         })
     }
 
@@ -136,6 +139,7 @@ impl ReportSink for FakeDac {
             (FrameKind::ReadNack, HANDSHAKE_READ) => {
                 out.push(synthetic::message(FrameKind::ReadNack, HANDSHAKE_READ, &[0xc0])[0]);
             }
+            (FrameKind::ReadNack, id::GET_SETTINGS) if self.no_settings.load(Ordering::SeqCst) => {}
             (FrameKind::ReadNack, id::GET_SETTINGS) => {
                 out.extend(synthetic::settings_frames(&self.words.lock().unwrap()));
             }
@@ -439,6 +443,71 @@ fn shutdown_before_connect_ends_the_device() {
     assert!(matches!(d.connect(), Err(DeviceError::Disconnected { .. })));
     assert!(dac.sent().is_empty());
     assert!(events.all().is_empty());
+}
+
+/// A connect that fails (no handshake reply, or no first snapshot) ends
+/// the `Device`: it reports why, later calls say it's over, and nothing
+/// keeps running.
+#[test]
+fn a_failed_connect_ends_the_device() {
+    for (silent, no_settings, what) in [
+        (true, false, "handshake reply"),
+        (false, true, "settings snapshot"),
+    ] {
+        let dac = FakeDac::new(-30.0, false);
+        dac.silent.store(silent, Ordering::SeqCst);
+        dac.no_settings.store(no_settings, Ordering::SeqCst);
+        let events = Arc::new(Events::default());
+        let timings = Timings {
+            handshake_timeout: Duration::from_millis(100),
+            op_timeout: Duration::from_millis(200),
+            ..fast()
+        };
+        let d = Device::with_timings(dac.clone(), events.clone(), timings);
+        *dac.device.lock().unwrap() = Arc::downgrade(&d);
+        assert_eq!(
+            d.connect().unwrap_err(),
+            DeviceError::Timeout { what: what.into() }
+        );
+        let n = dac.sent().len();
+        let over = |r: Result<_, DeviceError>| matches!(r, Err(DeviceError::Disconnected { .. }));
+        assert!(over(d.connect().map(|_| ())), "{what}: second connect");
+        assert!(over(d.refresh().map(|_| ())), "{what}: refresh");
+        assert!(over(d.set_muted(true).map(|_| ())), "{what}: set_muted");
+        assert!(
+            !d.push_report(vec![0; 16]),
+            "{what}: the reader is still there"
+        );
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(dac.sent().len(), n, "{what}: sent after the failure");
+        assert!(events.all().is_empty(), "{what}: {:?}", events.all());
+    }
+}
+
+#[test]
+fn malformed_peq_echoes_are_not_reported() {
+    let dac = FakeDac::new(-30.0, false);
+    dac.set_word(28, 3); // EQ3
+    let (d, events) = device(&dac);
+    d.connect().unwrap();
+    // Out of range, then two words: neither is a preset.
+    dac.push(&[synthetic::push(id::SWITCH_MCU_CONFIG, 7)]);
+    dac.push(&synthetic::message(
+        FrameKind::WriteNack,
+        id::SWITCH_MCU_CONFIG,
+        &[1, 1],
+    ));
+    // Then a valid "off", to know the thread got past them.
+    dac.push(&[synthetic::push(id::SWITCH_MCU_CONFIG, u32::MAX)]);
+    let off = events.wait_for(|e| match e {
+        DeviceEvent::Changed {
+            state,
+            change: Some(SettingChange::PeqPreset { preset }),
+        } => Some((state.peq_preset, *preset)),
+        _ => None,
+    });
+    assert_eq!(off, (PeqPreset::Off, PeqPreset::Off));
+    assert_eq!(events.all().len(), 1, "{:#?}", events.all());
 }
 
 #[test]
