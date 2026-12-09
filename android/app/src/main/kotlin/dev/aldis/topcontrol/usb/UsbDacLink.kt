@@ -24,6 +24,7 @@ class UsbDacLink private constructor(
     private val conn: UsbDeviceConnection,
     private val intf: UsbInterface,
     private val device: Device,
+    events: LinkEvents,
 ) : DacLink {
     companion object {
         private const val TAG = "UsbDacLink"
@@ -46,11 +47,13 @@ class UsbDacLink private constructor(
                 if (!claimed) throw IOException("claimInterface failed")
                 val pipe = DacPipe.open(conn, intf) ?: throw IOException("OUT endpoint not found")
                 val created = Device(pipe, Listener(events)).also { device = it }
-                val link = UsbDacLink(conn, intf, created)
-                link.reader = HidReader.start(conn, inEp, created::pushReport) { end -> link.readerEnded(end, events) }
+                val link = UsbDacLink(conn, intf, created, events)
+                link.reader = HidReader.start(conn, inEp, created::pushReport, link.lifecycle::readerEnded)
                 return link
-            } catch (e: Exception) {
-                // Nothing was sent yet: a new Device sends nothing until connect.
+            } catch (e: Throwable) {
+                // Errors too (a native library that fails to load): the
+                // interface must not stay claimed. Nothing was sent yet; a
+                // new Device sends nothing until connect.
                 device?.destroy()
                 if (claimed) conn.releaseInterface(intf)
                 conn.close()
@@ -72,36 +75,30 @@ class UsbDacLink private constructor(
 
     private var reader: HidReader? = null
 
-    @Volatile
-    private var closing = false
-    private var closed = false
+    private val lifecycle = LinkLifecycle(
+        object : LinkParts {
+            override fun stopSession() = device.shutdown()
+
+            override fun stopReader(): Boolean = reader?.stop() ?: true
+
+            override fun releaseUsb() {
+                conn.releaseInterface(intf)
+                conn.close()
+            }
+
+            override fun freeSession() = device.destroy()
+        },
+        events,
+    )
 
     override fun connect(): DeviceState = device.connect()
 
     override fun volumeStep(steps: Int, limits: VolumeLimits): VolumeOutcome = device.volumeStep(steps, limits)
 
-    private fun readerEnded(end: ReportPump.End, events: LinkEvents) {
-        if (!closing) events.onLost("USB read ended: $end")
-    }
-
-    /**
-     * Ends the session in this order: stop the Rust session (heartbeat and
-     * its reader), stop and join our reader (it cancels its requests), give
-     * interface 3 back, close the connection, then free the Rust object.
-     */
     override fun close() {
-        if (closed) return
-        closed = true
-        closing = true
-        device.shutdown()
-        val readerDone = reader?.stop() ?: true
-        conn.releaseInterface(intf)
-        conn.close()
-        if (readerDone) {
-            device.destroy()
-        } else {
-            // Freeing the object while the reader may still call pushReport
-            // would throw there; leaving it costs one small allocation.
+        if (!lifecycle.close()) {
+            // Leaving the Rust object costs one small allocation; freeing it
+            // while the reader may still call pushReport would throw there.
             Log.w(TAG, "reader thread did not stop; not freeing the Rust Device")
         }
     }
