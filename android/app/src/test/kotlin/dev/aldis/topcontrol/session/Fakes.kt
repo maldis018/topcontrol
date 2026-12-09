@@ -47,15 +47,16 @@ class FakeScheduler : Scheduler {
 
     private val queue = ArrayDeque<() -> Unit>()
     private val timed = mutableListOf<Timed>()
-    var now = 0L
-        private set
+    private var clock = 0L
+
+    override fun now() = clock
 
     override fun execute(task: () -> Unit) {
         queue.addLast(task)
     }
 
     override fun schedule(delayMs: Long, task: () -> Unit): Cancelable {
-        val t = Timed(now + delayMs, task)
+        val t = Timed(clock + delayMs, task)
         timed += t
         return Cancelable { t.canceled = true }
     }
@@ -67,16 +68,16 @@ class FakeScheduler : Scheduler {
 
     /** Moves the clock forward, running each timer that comes due, in order. */
     fun advance(ms: Long) {
-        val end = now + ms
+        val end = clock + ms
         drain()
         while (true) {
             val next = timed.filter { !it.canceled && it.at <= end }.minByOrNull { it.at } ?: break
             timed.remove(next)
-            now = next.at
+            clock = next.at
             next.task()
             drain()
         }
-        now = end
+        clock = end
     }
 }
 

@@ -16,13 +16,14 @@ class SessionOwnerTest {
     private lateinit var owner: SessionOwner
     private var view = SessionView()
     private var limits = VolumeLimits(-60.0, -20.0)
+    private val logs = mutableListOf<String>()
 
     @Before
     fun setUp() {
         scheduler = FakeScheduler()
         gate = FakeGate()
         factory = FakeFactory()
-        owner = SessionOwner(gate, factory, scheduler, { limits }) { view = it }
+        owner = SessionOwner(gate, factory, scheduler, { limits }, { view = it }, { logs += it })
     }
 
     /** Attaches the DAC with permission, shows the app, and returns the connected link. */
@@ -91,6 +92,30 @@ class SessionOwnerTest {
         detach()
         assertEquals(Phase.NO_DEVICE, view.phase)
         assertEquals(Note.Unplugged, view.note)
+    }
+
+    /**
+     * An unplug well after a failure (the user recovering from it) doesn't
+     * replace the failure's reason with "unplugged".
+     */
+    @Test
+    fun laterDetachKeepsTheFailureReason() {
+        val link = connected()
+        link.events.onLost("heartbeat failed")
+        scheduler.drain()
+        scheduler.advance(SessionOwner.UNPLUG_MATCH_MS + 1)
+        detach()
+        assertEquals(Phase.NO_DEVICE, view.phase)
+        assertEquals(Note.Lost("heartbeat failed"), view.note)
+    }
+
+    /** Every end is logged with its reason, so one the screen later replaces isn't lost. */
+    @Test
+    fun endLogsTheReason() {
+        val link = connected()
+        link.events.onLost("interrupt OUT transfer failed")
+        scheduler.drain()
+        assertTrue(logs.any { "interrupt OUT transfer failed" in it })
     }
 
     /** A detach of another device after our link failed keeps the failure's reason. */

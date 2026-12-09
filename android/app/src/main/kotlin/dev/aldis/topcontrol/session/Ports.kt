@@ -55,4 +55,7 @@ interface Scheduler {
     fun execute(task: () -> Unit)
 
     fun schedule(delayMs: Long, task: () -> Unit): Cancelable
+
+    /** A monotonic clock in milliseconds. */
+    fun now(): Long
 }

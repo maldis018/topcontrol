@@ -27,10 +27,19 @@ class SessionOwner(
     private val scheduler: Scheduler,
     private val limits: () -> VolumeLimits,
     private val publish: (SessionView) -> Unit,
+    private val log: (String) -> Unit = {},
 ) {
     companion object {
         /** How long the session stays open after the app stops being visible. Phase B changes this. */
         const val IDLE_CLOSE_MS = 5_000L
+
+        /**
+         * How soon after a link ends a detach of its device counts as the
+         * cause. An unplug's failed transfer and its broadcast arrive
+         * milliseconds apart; a later unplug is the user recovering from
+         * some other failure, whose reason stays on screen.
+         */
+        const val UNPLUG_MATCH_MS = 2_000L
     }
 
     // Session-thread state.
@@ -38,9 +47,10 @@ class SessionOwner(
     private var link: DacLink? = null
     private var linkTarget: DacTarget? = null
 
-    // The device of the link that ended last, so a detach broadcast that
-    // arrives after the link already failed can still be matched to it.
+    // The device of the link that ended last, and when, so a detach
+    // broadcast that arrives just after the link failed is matched to it.
     private var endedTarget: DacTarget? = null
+    private var endedAt = 0L
     private var generation = 0L
     private var liveGeneration = -1L
     private var idleClose: Cancelable? = null
@@ -92,8 +102,9 @@ class SessionOwner(
         if (link != null && linkTarget?.name == name) {
             end(Note.Unplugged)
         } else if (link == null) {
-            val note = if (name != null && endedTarget?.name == name) Note.Unplugged else view.note
-            show(view.copy(phase = idlePhase(), note = note))
+            val causedIt = name != null && endedTarget?.name == name &&
+                scheduler.now() - endedAt <= UNPLUG_MATCH_MS
+            show(view.copy(phase = idlePhase(), note = if (causedIt) Note.Unplugged else view.note))
         }
     }
 
@@ -193,7 +204,11 @@ class SessionOwner(
     private fun end(note: Note) {
         val l = link
         link = null
-        if (l != null) endedTarget = linkTarget
+        if (l != null) {
+            endedTarget = linkTarget
+            endedAt = scheduler.now()
+            log("session ended: $note")
+        }
         linkTarget = null
         liveGeneration = -1L
         idleClose?.cancel()

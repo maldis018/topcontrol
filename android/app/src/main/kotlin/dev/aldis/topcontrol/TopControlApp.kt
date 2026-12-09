@@ -3,6 +3,7 @@ package dev.aldis.topcontrol
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import dev.aldis.topcontrol.ffi.defaultLimits
 import dev.aldis.topcontrol.session.Cancelable
@@ -33,6 +34,7 @@ class TopControlApp : Application() {
             links = UsbDacLink.Factory(gate.manager),
             scheduler = SessionThread(),
             limits = ::defaultLimits,
+            log = { Log.i("SessionOwner", it) },
             publish = { next ->
                 main.post {
                     view = next
@@ -56,6 +58,8 @@ private class SessionThread : Scheduler {
         val future = executor.schedule(guarded(task), delayMs, TimeUnit.MILLISECONDS)
         return Cancelable { future.cancel(false) }
     }
+
+    override fun now(): Long = SystemClock.elapsedRealtime()
 
     private fun guarded(task: () -> Unit) = Runnable {
         try {
