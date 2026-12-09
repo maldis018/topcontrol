@@ -39,25 +39,18 @@ class UsbDacLink private constructor(
                 ?: throw IOException("interface ${E50.CONTROL_INTERFACE} not found")
             val inEp = HidReader.findInEndpoint(intf) ?: throw IOException("IN endpoint not found")
             val conn = usb.openDevice(dev) ?: throw IOException("openDevice failed")
-            var claimed = false
-            var device: Device? = null
-            try {
+            // Nothing was sent if this fails: a new Device sends nothing until connect.
+            return withUndo { undo ->
+                undo.push(conn::close)
                 // force: detach the kernel's HID driver from interface 3 only.
-                claimed = conn.claimInterface(intf, true)
-                if (!claimed) throw IOException("claimInterface failed")
+                if (!conn.claimInterface(intf, true)) throw IOException("claimInterface failed")
+                undo.push { conn.releaseInterface(intf) }
                 val pipe = DacPipe.open(conn, intf) ?: throw IOException("OUT endpoint not found")
-                val created = Device(pipe, Listener(events)).also { device = it }
+                val created = Device(pipe, Listener(events))
+                undo.push(created::destroy)
                 val link = UsbDacLink(conn, intf, created, events)
                 link.reader = HidReader.start(conn, inEp, created::pushReport, link.lifecycle::readerEnded)
-                return link
-            } catch (e: Throwable) {
-                // Errors too (a native library that fails to load): the
-                // interface must not stay claimed. Nothing was sent yet; a
-                // new Device sends nothing until connect.
-                device?.destroy()
-                if (claimed) conn.releaseInterface(intf)
-                conn.close()
-                throw e
+                link
             }
         }
     }

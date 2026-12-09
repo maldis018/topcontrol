@@ -55,6 +55,15 @@ class LinkLifecycleTest {
         assertEquals(listOf("stopSession", "stopReader", "releaseUsb"), calls)
     }
 
+    /** A repeat close after a reader that didn't stop still reports that, and frees nothing. */
+    @Test
+    fun repeatCloseKeepsTheFirstResult() {
+        readerStops = false
+        lifecycle.close()
+        assertFalse(lifecycle.close())
+        assertEquals(3, calls.size)
+    }
+
     /** A second close does nothing. */
     @Test
     fun closeIsIdempotent() {

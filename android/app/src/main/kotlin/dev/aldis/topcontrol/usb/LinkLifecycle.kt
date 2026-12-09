@@ -25,6 +25,7 @@ class LinkLifecycle(private val parts: LinkParts, private val events: LinkEvents
     // Written on the session thread, read on the reader thread.
     @Volatile
     private var closing = false
+    private var closeResult = true
 
     /** The reader stopped. Only a stop we didn't ask for is a lost link. */
     fun readerEnded(end: ReportPump.End) {
@@ -36,15 +37,16 @@ class LinkLifecycle(private val parts: LinkParts, private val events: LinkEvents
      * then gives the interface back and closes the connection, and only then
      * frees the Rust object. Returns false when the reader didn't stop: the
      * object is then kept, since the reader may still call pushReport on it.
-     * Idempotent.
+     * Idempotent: later calls do nothing and return the first call's result.
      */
     fun close(): Boolean {
-        if (closing) return true
+        if (closing) return closeResult
         closing = true
         parts.stopSession()
         val readerDone = parts.stopReader()
         parts.releaseUsb()
         if (readerDone) parts.freeSession()
+        closeResult = readerDone
         return readerDone
     }
 }
