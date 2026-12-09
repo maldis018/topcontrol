@@ -5,6 +5,12 @@
     <!-- The app talks to the DAC over USB host mode only. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
 
+    <!-- The volume keys' foreground service (keys/KeyService.kt). Its type's
+         runtime prerequisite is the USB permission for the DAC. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".TopControlApp"
         android:allowBackup="false"
@@ -48,5 +54,15 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/device_filter" />
         </activity>
+
+        <!--
+            Holds the media session that takes the volume keys in the
+            background. Not exported and no intent filter: only the app
+            starts it, and it takes no commands.
+        -->
+        <service
+            android:name=".keys.KeyService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>

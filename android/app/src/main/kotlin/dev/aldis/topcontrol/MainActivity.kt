@@ -3,6 +3,7 @@ package dev.aldis.topcontrol
 import android.content.Intent
 import android.hardware.usb.UsbManager
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,6 +38,9 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         onAttachIntent(intent)
     }
+
+    /** Volume up and down go to the DAC while one is attached (KeysController decides). */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = app.keys.onKeyEvent(event) || super.dispatchKeyEvent(event)
 
     override fun onStart() {
         super.onStart()

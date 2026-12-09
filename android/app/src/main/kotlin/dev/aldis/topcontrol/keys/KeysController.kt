@@ -1,0 +1,209 @@
+package dev.aldis.topcontrol.keys
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.usb.UsbManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.KeyEvent
+import android.widget.Toast
+import dev.aldis.topcontrol.R
+import dev.aldis.topcontrol.TopControlApp
+import dev.aldis.topcontrol.session.SessionOwner
+import dev.aldis.topcontrol.usb.E50
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * The volume keys, app-wide: owns the bar's state ([RemoteVolume]), the key
+ * routing ([VolumeKeys]), the media-volume hold and the switch for
+ * [KeyService]. Everything runs on the main thread; DAC writes go through
+ * the app's SessionOwner, never anywhere else.
+ *
+ * It follows the app's visibility through ActivityLifecycleCallbacks, so
+ * the activity only has to forward its key events ([onKeyEvent]).
+ */
+class KeysController(private val app: TopControlApp) : Application.ActivityLifecycleCallbacks {
+    companion object {
+        private const val TAG = "Keys"
+        private const val PREFS = "keys"
+        private const val ASKED_NOTIFICATIONS = "asked_notifications"
+        private const val NOTIFICATIONS_REQUEST = 1
+
+        // Not in the public SDK as a constant, but sent by AudioService on
+        // every stream volume change.
+        private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val audio = app.getSystemService(AudioManager::class.java)
+    private val usb = app.getSystemService(UsbManager::class.java)
+    private val slot = BarSlot()
+    private val remote = RemoteVolume(slot)
+    private val holdStatus = MutableStateFlow(HoldStatus.OFF_ROUTE)
+    private val backgroundOn = MutableStateFlow(false)
+    private var startedActivities = 0
+    private var shownActivity: Activity? = null
+
+    private val writes = object : VolumeWrites {
+        override fun volumeStep(steps: Int) = app.session.volumeStep(steps)
+
+        override fun setVolumeDb(db: Double) = app.session.setVolumeDb(db)
+    }
+
+    /** Key presses and bar drags, foreground and background. */
+    val keys = VolumeKeys(writes, remote) { app.views.value.phase }
+
+    /** Where the media-volume hold stands, for the notice and the help text. */
+    val mediaVolume: StateFlow<HoldStatus> = holdStatus.asStateFlow()
+
+    /** Whether the keys service is running, so the keys work in the background. */
+    val backgroundKeys: StateFlow<Boolean> = backgroundOn.asStateFlow()
+
+    private val dacVolume = object : DacVolume {
+        override fun lowerBy(db: Double, done: (SessionOwner.Lowered?) -> Unit) = app.session.lowerVolumeBy(db, done)
+
+        override fun setTo(db: Double) = app.session.setVolumeDb(db)
+
+        override fun floorDb(): Double = app.limitsStore.limits.value.floorDb
+    }
+
+    private val hold = MediaVolumeHold(AndroidMediaVolume(audio, ::dacReady), dacVolume, MainScheduler(main)) { status ->
+        holdStatus.value = status
+        // Told as it happens; the help text keeps the full message.
+        if (status.gaveUp()) Toast.makeText(app, R.string.keys_hold_toast, Toast.LENGTH_LONG).show()
+    }
+
+    private val switch = ServiceSwitch(start = ::startService, stop = ::stopService)
+    private val wiring = KeysWiring(remote, switch, hold)
+
+    init {
+        app.registerActivityLifecycleCallbacks(this)
+        scope.launch { app.limitsStore.limits.collect(remote::onLimits) }
+        scope.launch { app.views.collect(wiring::onView) }
+        watchAudio()
+        hold.onAudioChanged()
+    }
+
+    /** From the activity's dispatchKeyEvent: true when the key went to the DAC. */
+    fun onKeyEvent(event: KeyEvent): Boolean = keys.onKey(event.keyCode, event.action)
+
+    /** A [KeyService] instance is in the foreground with its media session's [bar]. */
+    internal fun onServiceStarted(bar: VolumeBar) {
+        slot.connect(bar)
+        backgroundOn.value = true
+    }
+
+    /** The token of the newest start, for the service to report its end with. */
+    internal fun serviceToken(): Long = switch.token
+
+    /** A [KeyService] instance ended; [token] is the last start it received (0 if none). */
+    internal fun onServiceStopped(bar: VolumeBar, token: Long) {
+        slot.disconnect(bar)
+        switch.onStopped(token)
+        if (token == switch.token) backgroundOn.value = false
+    }
+
+    /** A [KeyService] instance couldn't go to the foreground. */
+    internal fun onServiceFailed(why: String) {
+        switch.onStartFailed()
+        backgroundOn.value = false
+        Toast.makeText(app, app.getString(R.string.keys_background_off, why), Toast.LENGTH_LONG).show()
+    }
+
+    private fun e50() = usb.deviceList.values.firstOrNull { it.vendorId == E50.VENDOR_ID && it.productId == E50.PRODUCT_ID }
+
+    private fun dacReady(): Boolean = e50()?.let(usb::hasPermission) ?: false
+
+    @SuppressLint("InlinedApi") // RECEIVER_NOT_EXPORTED is ignored before Android 13, as it should be here.
+    private fun watchAudio() {
+        audio.registerAudioDeviceCallback(
+            object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = hold.onAudioChanged()
+
+                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = hold.onAudioChanged()
+            },
+            main,
+        )
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) = hold.onAudioChanged()
+        }
+        // Sent by the system only; not exported, so no other app can send it here.
+        app.registerReceiver(receiver, IntentFilter(VOLUME_CHANGED), null, main, Context.RECEIVER_NOT_EXPORTED)
+    }
+
+    private fun startService() {
+        // The connectedDevice type's prerequisite. Checked before starting,
+        // because a service that stops before startForeground crashes the app.
+        if (!dacReady()) {
+            onServiceFailed("no USB permission")
+            return
+        }
+        shownActivity?.let(::askForNotifications)
+        try {
+            app.startForegroundService(Intent(app, KeyService::class.java))
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException (Android 12+) is
+            // one; the app becoming visible again tries again.
+            Log.w(TAG, "keys service not started", e)
+            onServiceFailed(e.javaClass.simpleName)
+        }
+    }
+
+    private fun stopService() {
+        app.stopService(Intent(app, KeyService::class.java))
+    }
+
+    /**
+     * Android 13 and later only show the service's notification with the
+     * user's permission. The service runs either way, so it's asked once,
+     * the first time the service starts, and never again.
+     */
+    private fun askForNotifications(activity: Activity) {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(ASKED_NOTIFICATIONS, false)) return
+        prefs.edit().putBoolean(ASKED_NOTIFICATIONS, true).apply()
+        activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATIONS_REQUEST)
+    }
+
+    override fun onActivityStarted(activity: Activity) {
+        shownActivity = activity
+        if (startedActivities++ == 0) wiring.onVisible(true)
+    }
+
+    override fun onActivityStopped(activity: Activity) {
+        if (shownActivity === activity) shownActivity = null
+        if (--startedActivities == 0) wiring.onVisible(false)
+    }
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+    override fun onActivityResumed(activity: Activity) = Unit
+
+    override fun onActivityPaused(activity: Activity) = Unit
+
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+    override fun onActivityDestroyed(activity: Activity) = Unit
+}

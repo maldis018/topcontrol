@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import dev.aldis.topcontrol.keys.KeysController
 import dev.aldis.topcontrol.session.Cancelable
 import dev.aldis.topcontrol.session.Scheduler
 import dev.aldis.topcontrol.session.SessionOwner
@@ -24,6 +25,10 @@ import java.util.concurrent.TimeUnit
 /** Holds the one [SessionOwner], so the session outlives any activity. */
 class TopControlApp : Application() {
     lateinit var session: SessionOwner
+        private set
+
+    /** The phone's volume keys, the keys service and the media-volume hold. */
+    lateinit var keys: KeysController
         private set
 
     /** The volume floor and ceiling the user chose. */
@@ -53,6 +58,7 @@ class TopControlApp : Application() {
             publish = { next -> main.post { latest.value = next } },
         )
         gate.register(session)
+        keys = KeysController(this)
     }
 }
 
