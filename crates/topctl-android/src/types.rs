@@ -364,19 +364,15 @@ pub enum SettingChange {
     AptxAdaptive {
         on: bool,
     },
-    /// A field `DeviceState` doesn't show (remote, key actions, display,
-    /// ADAT, UAC mode), by its protocol name.
-    Other {
-        field: String,
-    },
 }
 
-impl From<&Change> for SettingChange {
-    fn from(c: &Change) -> Self {
-        let other = |field: &str| Self::Other {
-            field: field.to_owned(),
-        };
-        match *c {
+impl SettingChange {
+    /// The change as the listener sees it, or `None` for the fields
+    /// `DeviceState` doesn't show (remote, key actions, display, ADAT, UAC
+    /// mode). Those still update the cached snapshot but aren't reported,
+    /// since the visible state doesn't change.
+    pub(crate) fn from_change(c: &Change) -> Option<Self> {
+        Some(match *c {
             Change::Power(on) => Self::Power { on },
             Change::Volume(v) => Self::Volume { db: v.db() },
             Change::Mute(muted) => Self::Mute { muted },
@@ -398,18 +394,18 @@ impl From<&Change> for SettingChange {
             Change::BluetoothMode(m) => Self::BluetoothMode { mode: m.into() },
             Change::BluetoothConnected(connected) => Self::BluetoothConnected { connected },
             Change::AptxAdaptive(on) => Self::AptxAdaptive { on },
-            Change::RemoteEnabled(_) => other("remote_enabled"),
-            Change::UacMode(_) => other("uac_mode"),
-            Change::AdatRate(_) => other("adat_rate"),
-            Change::AdatChannel(_) => other("adat_channel"),
-            Change::ResidentDisplay(_) => other("resident_display"),
-            Change::RemoteLr(_) => other("remote_lr"),
-            Change::RemoteMute(_) => other("remote_mute"),
-            Change::RemoteC1Action(_) => other("remote_c1_action"),
-            Change::RemoteC2Action(_) => other("remote_c2_action"),
-            Change::KeyAction(_) => other("key_action"),
-            Change::KeyDoubleAction(_) => other("key_double_action"),
-        }
+            Change::RemoteEnabled(_)
+            | Change::UacMode(_)
+            | Change::AdatRate(_)
+            | Change::AdatChannel(_)
+            | Change::ResidentDisplay(_)
+            | Change::RemoteLr(_)
+            | Change::RemoteMute(_)
+            | Change::RemoteC1Action(_)
+            | Change::RemoteC2Action(_)
+            | Change::KeyAction(_)
+            | Change::KeyDoubleAction(_) => return None,
+        })
     }
 }
 

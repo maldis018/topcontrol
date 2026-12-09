@@ -41,8 +41,10 @@ pub trait ReportSink: Send + Sync {
 }
 
 /// Receives the `Device`'s events, on a Rust thread (never the Android
-/// main thread), one at a time and in order. An exception thrown here is
-/// caught and the event dropped; the session carries on.
+/// main thread), one at a time and in order. Don't throw from `onEvent`:
+/// an exception is caught and that event is lost (even `Disconnected`, after
+/// which every call fails with `DeviceException.Disconnected`), though the
+/// session carries on.
 #[uniffi::export(with_foreign)]
 pub trait DeviceListener: Send + Sync {
     fn on_event(&self, event: DeviceEvent);
@@ -494,7 +496,7 @@ impl Core {
                 }
                 Event::Changed { change } if synced => {
                     apply_change(&mut cache, &change);
-                    Some(SettingChange::from(&change))
+                    SettingChange::from_change(&change)
                 }
                 // The PEQ preset echo (0x110E): topctl_proto::Event has no
                 // `Change` for it. Same value space as Setting::PeqPreset,
@@ -549,8 +551,15 @@ impl Core {
 
     fn emit(&self, event: DeviceEvent) {
         let listener = &self.listener;
-        if catch_unwind(AssertUnwindSafe(|| listener.on_event(event))).is_err() {
-            warn!("the device listener threw; event dropped");
+        let what = format!("{event:?}");
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(|| listener.on_event(event))) {
+            // UniFFI's panic message carries the Kotlin exception's text.
+            let why = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("unknown");
+            warn!("the device listener threw ({why}); dropped {what}");
         }
     }
 }
