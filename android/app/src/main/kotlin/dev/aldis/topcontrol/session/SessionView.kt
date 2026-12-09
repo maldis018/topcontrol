@@ -1,6 +1,9 @@
 package dev.aldis.topcontrol.session
 
 import dev.aldis.topcontrol.ffi.DeviceState
+import dev.aldis.topcontrol.ffi.Input
+import dev.aldis.topcontrol.ffi.Output
+import dev.aldis.topcontrol.ffi.PeqPreset
 import dev.aldis.topcontrol.ffi.VolumeOutcome
 
 /** Where the session is. */
@@ -20,14 +23,36 @@ enum class Phase {
     DISCONNECTED,
 }
 
+/** A setting the screen asked the DAC to change. */
+sealed interface SettingRequest {
+    data class Mute(val muted: Boolean) : SettingRequest
+
+    /** [on] false is standby. */
+    data class Power(val on: Boolean) : SettingRequest
+
+    data class SelectInput(val input: Input) : SettingRequest
+
+    data class SelectOutput(val output: Output) : SettingRequest
+
+    data class SelectPeq(val preset: PeqPreset) : SettingRequest
+}
+
 /** The last thing that happened, for the screen to explain. */
 sealed interface Note {
-    /** A volume step finished. [VolumeOutcome.sent] is false when a limit stopped it. */
+    /**
+     * A volume step or a set-to-level finished. [VolumeOutcome.sent] is
+     * false when nothing was written, and [VolumeOutcome.limited] says
+     * which limit cut the request short.
+     */
     data class Stepped(val outcome: VolumeOutcome) : Note
 
-    /** Rust refused the step (jump guard, ceiling, mute first). */
+    /** A setting write finished. [sent] is false when the DAC already had the value. */
+    data class SettingApplied(val request: SettingRequest, val sent: Boolean) : Note
+
+    /** Rust refused a volume or setting write (jump guard, ceiling, mute first, option mask). */
     data class StepRefused(val reason: String) : Note
 
+    /** A volume or setting write failed, or there was no session to send it on. */
     data class StepFailed(val reason: String) : Note
 
     data class ConnectFailed(val reason: String) : Note
@@ -42,9 +67,18 @@ sealed interface Note {
     data object ClosedWhenIdle : Note
 }
 
-/** What the screen shows. [device] is the DAC's latest state, and is only set while connected. */
+/**
+ * What the screen shows. [device] is the DAC's latest state, and is only set
+ * while connected.
+ *
+ * [noteSeq] changes whenever [note] is replaced by another note, even an
+ * equal one, so a screen can show each outcome once: a `StateFlow` drops a
+ * view equal to the last, and an operation that repeats its outcome (the
+ * same refusal twice) would otherwise go unseen.
+ */
 data class SessionView(
     val phase: Phase = Phase.NO_DEVICE,
     val device: DeviceState? = null,
     val note: Note? = null,
+    val noteSeq: Long = 0,
 )

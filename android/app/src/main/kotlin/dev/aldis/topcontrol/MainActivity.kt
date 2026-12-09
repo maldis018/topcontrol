@@ -6,6 +6,10 @@ import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.widget.Button
 import android.widget.TextView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import dev.aldis.topcontrol.session.Note
 import dev.aldis.topcontrol.session.Phase
 import dev.aldis.topcontrol.session.SessionView
@@ -28,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var down: Button
     private lateinit var up: Button
     private lateinit var connect: Button
+    private var collecting: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,14 +59,13 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        app.onView = ::render
-        render(app.view)
+        collecting = CoroutineScope(Dispatchers.Main).launch { app.views.collect(::render) }
         app.session.setVisible(true)
     }
 
     override fun onStop() {
         app.session.setVisible(false)
-        app.onView = null
+        collecting?.cancel()
         super.onStop()
     }
 
@@ -99,6 +103,7 @@ class MainActivity : Activity() {
                 } else {
                     getString(R.string.note_not_sent, n.outcome.volumeDb)
                 }
+            is Note.SettingApplied -> ""
             is Note.StepRefused -> getString(R.string.note_step_refused, n.reason)
             is Note.StepFailed -> getString(R.string.note_step_failed, n.reason)
             is Note.ConnectFailed -> getString(R.string.note_connect_failed, n.reason)

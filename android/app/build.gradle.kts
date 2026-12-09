@@ -32,6 +32,9 @@ android {
 dependencies {
     // UniFFI's Kotlin bindings call into libtopctl_android.so through JNA.
     implementation(variantOf(libs.jna) { artifactType("aar") })
+    // The session's StateFlow (TopControlApp.views) and the saved volume limits.
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.datastore.preferences)
     testImplementation(libs.junit)
 }
 

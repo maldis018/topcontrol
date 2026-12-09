@@ -2,7 +2,12 @@ package dev.aldis.topcontrol.session
 
 import dev.aldis.topcontrol.ffi.DeviceException
 import dev.aldis.topcontrol.ffi.DeviceState
+import dev.aldis.topcontrol.ffi.Input
+import dev.aldis.topcontrol.ffi.Output
+import dev.aldis.topcontrol.ffi.PeqPreset
+import dev.aldis.topcontrol.ffi.SettingOutcome
 import dev.aldis.topcontrol.ffi.VolumeLimits
+import dev.aldis.topcontrol.ffi.VolumeOutcome
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -128,22 +133,70 @@ class SessionOwner(
         if (!stepPending.compareAndSet(false, true)) return
         scheduler.execute {
             try {
-                step(steps)
+                applyStep(steps)
             } finally {
                 stepPending.set(false)
             }
         }
     }
 
-    private fun step(steps: Int) {
+    /** Goes to [db], held within the limits and the jump guard by the bridge. */
+    fun setVolumeDb(db: Double) = scheduler.execute { applySetVolumeDb(db) }
+
+    fun setMuted(muted: Boolean) = scheduler.execute { applySetMuted(muted) }
+
+    /** [on] false puts the DAC in standby. */
+    fun setPower(on: Boolean) = scheduler.execute { applySetPower(on) }
+
+    fun setInput(input: Input) = scheduler.execute { applySetInput(input) }
+
+    fun setOutput(output: Output) = scheduler.execute { applySetOutput(output) }
+
+    fun setPeqPreset(preset: PeqPreset) = scheduler.execute { applySetPeqPreset(preset) }
+
+    // One apply function per operation, all on the session thread. Each
+    // hands the bridge the current limits where it takes any, and the
+    // bridge's guard decides; nothing here computes a value to send.
+
+    private fun applyStep(steps: Int) = operate { l -> volumeDone(l.volumeStep(steps, limits())) }
+
+    private fun applySetVolumeDb(db: Double) = operate { l -> volumeDone(l.setVolumeDb(db, limits())) }
+
+    private fun applySetMuted(muted: Boolean) =
+        operate { l -> settingDone(SettingRequest.Mute(muted), l.setMuted(muted)) }
+
+    private fun applySetPower(on: Boolean) =
+        operate { l -> settingDone(SettingRequest.Power(on), l.setPower(on)) }
+
+    private fun applySetInput(input: Input) =
+        operate { l -> settingDone(SettingRequest.SelectInput(input), l.setInput(input)) }
+
+    private fun applySetOutput(output: Output) =
+        operate { l -> settingDone(SettingRequest.SelectOutput(output), l.setOutput(output)) }
+
+    private fun applySetPeqPreset(preset: PeqPreset) =
+        operate { l -> settingDone(SettingRequest.SelectPeq(preset), l.setPeqPreset(preset)) }
+
+    private fun volumeDone(outcome: VolumeOutcome) =
+        view.copy(device = view.device?.copy(volumeDb = outcome.volumeDb), note = Note.Stepped(outcome))
+
+    // The new state itself arrives as the DAC's echo, through onChanged.
+    private fun settingDone(request: SettingRequest, outcome: SettingOutcome) =
+        view.copy(note = Note.SettingApplied(request, outcome.sent))
+
+    /**
+     * Runs one write on the open link and shows what [attempt] makes of its
+     * outcome. With no link nothing is sent. A refusal keeps the session; a
+     * lost link ends it.
+     */
+    private fun operate(attempt: (DacLink) -> SessionView) {
         val l = link
         if (l == null) {
             show(view.copy(note = Note.StepFailed("not connected")))
             return
         }
         try {
-            val outcome = l.volumeStep(steps, limits())
-            show(view.copy(device = view.device?.copy(volumeDb = outcome.volumeDb), note = Note.Stepped(outcome)))
+            show(attempt(l))
         } catch (e: DeviceException.Refused) {
             show(view.copy(note = Note.StepRefused(e.reason)))
         } catch (e: DeviceException.NotConnected) {
@@ -233,9 +286,13 @@ class SessionOwner(
         }
     }
 
+    private var noteCount = 0L
+
+    /** Publishes [next], numbering its note when it isn't the one already shown. */
     private fun show(next: SessionView) {
-        view = next
-        publish(next)
+        val numbered = if (next.note !== view.note) next.copy(noteSeq = ++noteCount) else next
+        view = numbered
+        publish(numbered)
     }
 
     private fun describe(e: Throwable): String = e.message ?: e.javaClass.simpleName
