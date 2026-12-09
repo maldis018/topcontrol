@@ -104,6 +104,8 @@ class UsbDacLink private constructor(
 
     override fun setPeqPreset(preset: PeqPreset): SettingOutcome = device.setPeqPreset(preset)
 
+    override fun lowerVolumeBy(db: Double): VolumeOutcome = device.lowerVolumeBy(db)
+
     override fun close() {
         if (!lifecycle.close()) {
             // Leaving the Rust object costs one small allocation; freeing it

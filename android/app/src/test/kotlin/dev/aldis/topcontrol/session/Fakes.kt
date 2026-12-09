@@ -114,7 +114,9 @@ class FakeGate : UsbGate {
 class FakeLink(val target: DacTarget, val events: LinkEvents) : DacLink {
     var connectResult: () -> DeviceState = { state(-30.0) }
     var stepResult: (Int) -> VolumeOutcome = { steps -> VolumeOutcome(volumeDb = -30.0 + steps * 0.5, sent = true, limited = null) }
+    var lowerResult: (Double) -> VolumeOutcome = { db -> VolumeOutcome(volumeDb = -30.0 - db, sent = true, limited = null) }
     val steps = mutableListOf<Int>()
+    val lowered = mutableListOf<Double>()
     val limitsSeen = mutableListOf<VolumeLimits>()
 
     /** Every write after a step, as the bridge was asked for it: "volume -30.0", "muted true", "input Usb". */
@@ -158,6 +160,11 @@ class FakeLink(val target: DacTarget, val events: LinkEvents) : DacLink {
         return result()
     }
 
+    override fun lowerVolumeBy(db: Double): VolumeOutcome {
+        lowered += db
+        return lowerResult(db)
+    }
+
     override fun close() {
         closed++
     }
@@ -169,7 +176,11 @@ class FakeFactory : LinkFactory {
     var failOpen: Throwable? = null
     var setUp: (FakeLink) -> Unit = {}
 
+    /** Runs as each open starts, before it can fail: what happens "during" the open. */
+    var whileOpening: () -> Unit = {}
+
     override fun open(target: DacTarget, events: LinkEvents): DacLink {
+        whileOpening()
         failOpen?.let { throw it }
         return FakeLink(target, events).also {
             setUp(it)

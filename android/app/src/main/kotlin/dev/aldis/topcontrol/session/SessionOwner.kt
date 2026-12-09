@@ -9,14 +9,19 @@ import dev.aldis.topcontrol.ffi.SettingOutcome
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.ffi.VolumeOutcome
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Owns the one HID session with the DAC, separately from any activity.
  *
- * Opens a session while the app is visible and closes it [IDLE_CLOSE_MS]
- * after it stops being visible. A detach, a lost link or a failed open
- * leaves no link behind, so the next attach or visible start opens a new
- * one with a new `Device`.
+ * Opens a session while the app is visible, and on demand for a volume
+ * write (a key press, a bar drag, the media-volume hold) when it isn't,
+ * without ever asking for USB permission then. While the app isn't visible
+ * the session closes [IDLE_CLOSE_MS] after the later of the app going to
+ * the background and the last volume write. A detach, a lost link or a
+ * failed open leaves no link behind, so the next attach, visible start or
+ * press opens a new one with a new `Device`.
  *
  * Threading: the public methods may be called from any thread and only post
  * to [scheduler]. Every state change, `connect` and every DAC write (volume
@@ -36,8 +41,20 @@ class SessionOwner(
     private val log: (String) -> Unit = {},
 ) {
     companion object {
-        /** How long the session stays open after the app stops being visible. Phase B changes this. */
-        const val IDLE_CLOSE_MS = 5_000L
+        /**
+         * How long the session stays open while the app isn't visible,
+         * counted from the app going to the background or the last volume
+         * write, whichever is later. An open session costs about 7% of a
+         * core (spike 2); reopening costs about 0.5 s on the next press.
+         */
+        const val IDLE_CLOSE_MS = 30_000L
+
+        /**
+         * The most scale steps that presses can add up to while a step (or
+         * the open before it) is running. They are sent as one guarded
+         * write, so a held key or a slow open never turns into a burst.
+         */
+        const val MAX_PENDING_STEPS = 3
 
         /**
          * How soon after a link ends a detach of its device counts as the
@@ -63,9 +80,14 @@ class SessionOwner(
     private var askedPermissionFor: DacTarget? = null
     private var view = SessionView()
 
-    // Set on the caller's thread, so presses made while a step is queued or
-    // running are dropped instead of piling up behind it.
-    private val stepPending = AtomicBoolean(false)
+    // Presses add up here on the caller's thread (capped at
+    // MAX_PENDING_STEPS either way) while a step is queued or running, and
+    // the next drain sends their sum as one write.
+    private val pendingSteps = AtomicInteger(0)
+    private val stepsPosted = AtomicBoolean(false)
+
+    // The newest setVolumeDb target not yet sent. Older ones are dropped.
+    private val pendingVolumeDb = AtomicReference<Double?>(null)
 
     /** From the activity's onStart (true) and onStop (false). */
     fun setVisible(isVisible: Boolean) = scheduler.execute {
@@ -74,11 +96,22 @@ class SessionOwner(
         idleClose = null
         if (isVisible) {
             ensure(askPermission = true)
-        } else if (link != null) {
-            idleClose = scheduler.schedule(IDLE_CLOSE_MS) {
-                idleClose = null
-                end(Note.ClosedWhenIdle)
-            }
+        } else {
+            keepOpenWhileHidden()
+        }
+    }
+
+    /**
+     * While the app isn't visible, (re)starts the idle close for the open
+     * session. Called when the app goes to the background and after each
+     * on-demand volume write.
+     */
+    private fun keepOpenWhileHidden() {
+        if (visible || link == null) return
+        idleClose?.cancel()
+        idleClose = scheduler.schedule(IDLE_CLOSE_MS) {
+            idleClose = null
+            end(Note.ClosedWhenIdle)
         }
     }
 
@@ -129,20 +162,66 @@ class SessionOwner(
         }
     }
 
-    /** One guarded volume step. Ignored while another step is queued or running. */
+    /**
+     * Guarded volume steps (a key press is one). Presses made while a step
+     * is queued or running add up, capped at [MAX_PENDING_STEPS] either
+     * way, and go out as one write after it. With no session open, the
+     * first press opens one if the DAC is attached and permitted, and the
+     * presses are applied once it's open.
+     */
     fun volumeStep(steps: Int) {
-        if (!stepPending.compareAndSet(false, true)) return
-        scheduler.execute {
-            try {
-                applyStep(steps)
-            } finally {
-                stepPending.set(false)
-            }
-        }
+        pendingSteps.getAndUpdate { (it + steps).coerceIn(-MAX_PENDING_STEPS, MAX_PENDING_STEPS) }
+        if (stepsPosted.compareAndSet(false, true)) scheduler.execute(::drainSteps)
     }
 
-    /** Goes to [db], held within the limits and the jump guard by the bridge. */
-    fun setVolumeDb(db: Double) = scheduler.execute { applySetVolumeDb(db) }
+    private fun drainSteps() {
+        // Cleared first, so a press that lands after the take below posts
+        // its own drain instead of waiting for one that already ran.
+        stepsPosted.set(false)
+        val steps = pendingSteps.getAndSet(0)
+        if (steps == 0) return
+        applyStep(steps)
+        // Presses made during an open that failed, or a write that lost
+        // the session, are dropped, not replayed by a later open.
+        if (link == null) pendingSteps.set(0)
+    }
+
+    /**
+     * Goes to [db], held within the limits and the jump guard by the
+     * bridge. Only the newest target is sent: one that a later call
+     * replaces before the session thread gets to it is dropped, so a bar
+     * drag never queues up writes. Opens a session on demand, like a press.
+     */
+    fun setVolumeDb(db: Double) {
+        if (pendingVolumeDb.getAndSet(db) == null) scheduler.execute(::drainVolumeDb)
+    }
+
+    private fun drainVolumeDb() {
+        val db = pendingVolumeDb.getAndSet(null) ?: return
+        applySetVolumeDb(db)
+    }
+
+    /**
+     * Lowers the DAC by at least [db] (not held by the floor; mute stays as
+     * it was), opening a session on demand. For the media-volume hold,
+     * which must lower the DAC before it raises Android's media volume.
+     * [done] runs on the session thread with the volume before and the
+     * confirmed outcome, or null when nothing was lowered (the reason is
+     * shown as a note).
+     */
+    fun lowerVolumeBy(db: Double, done: (Lowered?) -> Unit) = scheduler.execute {
+        var lowered: Lowered? = null
+        operate(onDemand = true) { l ->
+            val before = view.device?.volumeDb
+            val outcome = l.lowerVolumeBy(db)
+            if (before != null) lowered = Lowered(before, outcome)
+            volumeDone(outcome)
+        }
+        done(lowered)
+    }
+
+    /** What [lowerVolumeBy] did: the volume it started from and the write's confirmed result. */
+    data class Lowered(val beforeDb: Double, val outcome: VolumeOutcome)
 
     fun setMuted(muted: Boolean) = scheduler.execute { applySetMuted(muted) }
 
@@ -159,9 +238,9 @@ class SessionOwner(
     // hands the bridge the current limits where it takes any, and the
     // bridge's guard decides; nothing here computes a value to send.
 
-    private fun applyStep(steps: Int) = operate { l -> volumeDone(l.volumeStep(steps, limits())) }
+    private fun applyStep(steps: Int) = operate(onDemand = true) { l -> volumeDone(l.volumeStep(steps, limits())) }
 
-    private fun applySetVolumeDb(db: Double) = operate { l -> volumeDone(l.setVolumeDb(db, limits())) }
+    private fun applySetVolumeDb(db: Double) = operate(onDemand = true) { l -> volumeDone(l.setVolumeDb(db, limits())) }
 
     private fun applySetMuted(muted: Boolean) =
         operate { l -> settingDone(SettingRequest.Mute(muted), l.setMuted(muted)) }
@@ -187,13 +266,15 @@ class SessionOwner(
 
     /**
      * Runs one write on the open link and shows what [attempt] makes of its
-     * outcome. With no link nothing is sent. A refusal keeps the session; a
-     * lost link ends it.
+     * outcome. With no link nothing is sent, unless [onDemand] (volume
+     * writes), which opens one first and afterwards keeps it open for
+     * [IDLE_CLOSE_MS] while the app is hidden. A refusal keeps the session;
+     * a lost link ends it.
      */
-    private fun operate(attempt: (DacLink) -> SessionView) {
-        val l = link
+    private fun operate(onDemand: Boolean = false, attempt: (DacLink) -> SessionView) {
+        val l = link ?: if (onDemand) openOnDemand() else null
         if (l == null) {
-            show(view.copy(note = Note.StepFailed("not connected")))
+            if (!onDemand) show(view.copy(note = Note.StepFailed("not connected")))
             return
         }
         try {
@@ -207,6 +288,25 @@ class SessionOwner(
         } catch (e: Exception) {
             show(view.copy(note = Note.StepFailed(describe(e))))
         }
+        // A refused or failed write still counts as the user's activity.
+        if (onDemand) keepOpenWhileHidden()
+    }
+
+    /**
+     * Opens a session for a volume write, whether or not the app is
+     * visible. Never asks for USB permission: from the background that
+     * dialog would come out of nowhere. Returns the link, or null after
+     * showing why there is none.
+     */
+    private fun openOnDemand(): DacLink? {
+        val target = usb.find()
+        when {
+            target == null -> show(SessionView(Phase.NO_DEVICE, note = Note.StepFailed("not connected")))
+            !usb.hasPermission(target) ->
+                show(SessionView(Phase.NEEDS_PERMISSION, note = Note.StepFailed("no USB permission")))
+            else -> open(target)
+        }
+        return link
     }
 
     private fun ensure(askPermission: Boolean) {

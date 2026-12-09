@@ -85,7 +85,11 @@ class SessionOwnerOperationsTest(private val op: Op) {
         assertTrue(factory.opened.isEmpty())
     }
 
-    /** A link that has ended is never written to, even though it is still the object the test holds. */
+    /**
+     * A link that has ended is never written to, even though it is still
+     * the object the test holds. A setting write says "not connected"; a
+     * volume write opens a new session on demand and goes to that one.
+     */
     @Test
     fun afterTheSessionEndedNothingIsSent() {
         val link = connected()
@@ -93,7 +97,11 @@ class SessionOwnerOperationsTest(private val op: Op) {
         scheduler.drain()
         run()
         assertTrue(link.writes.isEmpty())
-        assertEquals(Note.StepFailed("not connected"), view.note)
+        if (op.request != null) {
+            assertEquals(Note.StepFailed("not connected"), view.note)
+        } else {
+            assertEquals(listOf(op.write), factory.opened.last().writes)
+        }
     }
 
     /** A refusal is shown and the session stays open. */
@@ -199,14 +207,28 @@ class SessionOwnerOperationDetailsTest {
         assertEquals(VolumeLimit.CEILING, (view.note as Note.Stepped).outcome.limited)
     }
 
-    /** Unlike key presses, two requested levels both go out: the second isn't a repeat. */
+    /** Levels requested while one is waiting replace it: only the newest goes out, so a drag never queues writes. */
     @Test
-    fun setVolumeRequestsAreNotDropped() {
+    fun setVolumeSendsOnlyTheNewestTarget() {
         val link = connected()
         owner.setVolumeDb(-40.0)
+        owner.setVolumeDb(-39.0)
         owner.setVolumeDb(-38.0)
         scheduler.drain()
-        assertEquals(listOf("volume -40.0", "volume -38.0"), link.writes)
+        assertEquals(listOf("volume -38.0"), link.writes)
+    }
+
+    /** A level requested while the previous write runs goes out after it. */
+    @Test
+    fun setVolumeDuringAWriteFollowsIt() {
+        val link = connected()
+        link.volumeResult = { db ->
+            if (link.writes.size == 1) owner.setVolumeDb(-36.0)
+            VolumeOutcome(volumeDb = db, sent = true, limited = null)
+        }
+        owner.setVolumeDb(-40.0)
+        scheduler.drain()
+        assertEquals(listOf("volume -40.0", "volume -36.0"), link.writes)
     }
 
     /** A write the DAC already satisfied says it wasn't sent. */

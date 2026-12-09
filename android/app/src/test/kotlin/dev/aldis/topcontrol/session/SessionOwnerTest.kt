@@ -2,6 +2,7 @@ package dev.aldis.topcontrol.session
 
 import dev.aldis.topcontrol.ffi.DeviceException
 import dev.aldis.topcontrol.ffi.VolumeLimits
+import dev.aldis.topcontrol.ffi.VolumeOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -59,7 +60,7 @@ class SessionOwnerTest {
         assertEquals(1, factory.opened.size)
     }
 
-    /** The attach broadcast does nothing while the app isn't visible (phase A opens only while visible). */
+    /** The attach broadcast opens nothing while the app isn't visible: background sessions open only for a press. */
     @Test
     fun attachWhileHiddenDoesNotConnect() {
         gate.attach(dac)
@@ -433,7 +434,7 @@ class SessionOwnerTest {
         assertEquals(listOf(VolumeLimits(-60.0, -20.0), VolumeLimits(-70.0, -35.0)), link.limitsSeen)
     }
 
-    /** A step with no session sends nothing and says so. */
+    /** A step with no DAC attached sends nothing and says so. */
     @Test
     fun stepWhileDisconnectedIsRefused() {
         owner.volumeStep(+1)
@@ -441,17 +442,219 @@ class SessionOwnerTest {
         assertEquals(Note.StepFailed("not connected"), view.note)
     }
 
-    /** A second press while the first step is still queued is dropped, and a press after it works. */
+    /** Presses made while a step is queued add up and go out as one write. */
     @Test
-    fun pressesDoNotPileUp() {
+    fun queuedPressesAreSentAsOneWrite() {
         val link = connected()
         owner.volumeStep(+1)
         owner.volumeStep(+1)
         scheduler.drain()
-        assertEquals(listOf(1), link.steps)
+        assertEquals(listOf(2), link.steps)
+    }
+
+    /** However many presses queue up, they add up to at most MAX_PENDING_STEPS either way. */
+    @Test
+    fun queuedPressesAreCapped() {
+        val link = connected()
+        repeat(SessionOwner.MAX_PENDING_STEPS + 3) { owner.volumeStep(+1) }
+        scheduler.drain()
+        repeat(SessionOwner.MAX_PENDING_STEPS + 3) { owner.volumeStep(-1) }
+        scheduler.drain()
+        assertEquals(listOf(SessionOwner.MAX_PENDING_STEPS, -SessionOwner.MAX_PENDING_STEPS), link.steps)
+    }
+
+    /** Presses that cancel out send nothing. */
+    @Test
+    fun pressesThatCancelOutSendNothing() {
+        val link = connected()
+        owner.volumeStep(+1)
         owner.volumeStep(-1)
         scheduler.drain()
-        assertEquals(listOf(1, -1), link.steps)
+        assertTrue(link.steps.isEmpty())
+    }
+
+    /** Presses made while a write is running go out as the next write, after it. */
+    @Test
+    fun pressesDuringAWriteFollowIt() {
+        val link = connected()
+        link.stepResult = { steps ->
+            if (link.steps.size == 1) {
+                owner.volumeStep(-1)
+                owner.volumeStep(-1)
+            }
+            VolumeOutcome(-30.0 + steps * 0.5, sent = true, limited = null)
+        }
+        owner.volumeStep(-1)
+        scheduler.drain()
+        assertEquals(listOf(-1, -2), link.steps)
+    }
+
+    /** A press with no session open opens one, even while the app is hidden, and then applies the press. */
+    @Test
+    fun pressWhileClosedOpensAndApplies() {
+        gate.attach(dac)
+        owner.volumeStep(-1)
+        scheduler.drain()
+        val link = factory.opened.single()
+        assertEquals(listOf(-1), link.steps)
+        assertEquals(Phase.CONNECTED, view.phase)
+        assertEquals(-30.5, view.device!!.volumeDb, 0.0)
+    }
+
+    /** Presses made while the on-demand open runs are applied after the first one, as one write. */
+    @Test
+    fun pressesDuringTheOpenFollowAsOneWrite() {
+        gate.attach(dac)
+        factory.whileOpening = { repeat(5) { owner.volumeStep(-1) } }
+        owner.volumeStep(-1)
+        scheduler.drain()
+        assertEquals(listOf(-1, -SessionOwner.MAX_PENDING_STEPS), factory.opened.single().steps)
+    }
+
+    /** A press in the background never asks for USB permission: it sends nothing and says why. */
+    @Test
+    fun pressWithoutPermissionDoesNotAsk() {
+        gate.attach(dac, permit = false)
+        owner.volumeStep(+1)
+        scheduler.drain()
+        assertTrue(gate.requests.isEmpty())
+        assertTrue(factory.opened.isEmpty())
+        assertEquals(Phase.NEEDS_PERMISSION, view.phase)
+        assertEquals(Note.StepFailed("no USB permission"), view.note)
+    }
+
+    /** Presses made during an open that fails are dropped, not replayed by another open. */
+    @Test
+    fun failedOpenDropsTheQueuedPresses() {
+        gate.attach(dac)
+        var attempts = 0
+        factory.whileOpening = {
+            attempts++
+            owner.volumeStep(-1)
+        }
+        factory.failOpen = java.io.IOException("claimInterface failed")
+        owner.volumeStep(-1)
+        scheduler.drain()
+        assertEquals(1, attempts)
+        assertEquals(Note.ConnectFailed("claimInterface failed"), view.note)
+    }
+
+    /** A session opened by a press while hidden closes IDLE_CLOSE_MS after the last press. */
+    @Test
+    fun idleCloseCountsFromTheLastPress() {
+        gate.attach(dac)
+        owner.volumeStep(-1)
+        scheduler.drain()
+        val link = factory.opened.single()
+        scheduler.advance(20_000)
+        owner.volumeStep(-1)
+        scheduler.advance(SessionOwner.IDLE_CLOSE_MS - 1)
+        assertEquals(0, link.closed)
+        scheduler.advance(1)
+        assertEquals(1, link.closed)
+        assertEquals(Note.ClosedWhenIdle, view.note)
+    }
+
+    /** A press soon after the app went to the background moves the idle close to IDLE_CLOSE_MS after the press. */
+    @Test
+    fun pressAfterHidingPushesTheIdleCloseBack() {
+        val link = connected()
+        owner.setVisible(false)
+        scheduler.advance(10_000)
+        owner.volumeStep(+1)
+        scheduler.advance(SessionOwner.IDLE_CLOSE_MS - 1)
+        assertEquals(0, link.closed)
+        scheduler.advance(1)
+        assertEquals(1, link.closed)
+    }
+
+    /** While the app is visible, presses never start an idle close. */
+    @Test
+    fun pressWhileVisibleKeepsTheSessionOpen() {
+        val link = connected()
+        owner.volumeStep(+1)
+        scheduler.advance(SessionOwner.IDLE_CLOSE_MS * 2)
+        assertEquals(0, link.closed)
+    }
+
+    /** Showing the app cancels an idle close that a background press started. */
+    @Test
+    fun visibleCancelsAPressIdleClose() {
+        gate.attach(dac)
+        owner.volumeStep(-1)
+        scheduler.drain()
+        owner.setVisible(true)
+        scheduler.advance(SessionOwner.IDLE_CLOSE_MS * 2)
+        assertEquals(0, factory.opened.single().closed)
+        assertEquals(1, factory.opened.size)
+    }
+
+    /** After an idle close, the next press opens a new session and applies the press. */
+    @Test
+    fun pressAfterAnIdleCloseReopens() {
+        val first = connected()
+        owner.setVisible(false)
+        scheduler.advance(SessionOwner.IDLE_CLOSE_MS)
+        assertEquals(1, first.closed)
+        owner.volumeStep(+1)
+        scheduler.drain()
+        assertEquals(2, factory.opened.size)
+        assertEquals(listOf(1), factory.opened.last().steps)
+        assertTrue(first.steps.isEmpty())
+    }
+
+    /** A press after the DAC was unplugged opens nothing. */
+    @Test
+    fun pressAfterADetachOpensNothing() {
+        gate.attach(dac)
+        owner.volumeStep(-1)
+        scheduler.drain()
+        detach()
+        owner.volumeStep(-1)
+        scheduler.drain()
+        assertEquals(1, factory.opened.size)
+        assertEquals(Phase.NO_DEVICE, view.phase)
+        assertEquals(Note.StepFailed("not connected"), view.note)
+    }
+
+    /** The hold's lowering opens a session on demand and reports the volume before and the confirmed result. */
+    @Test
+    fun lowerOpensOnDemandAndReportsBeforeAndAfter() {
+        gate.attach(dac)
+        factory.setUp = { it.connectResult = { state(-40.0) } }
+        var result: SessionOwner.Lowered? = null
+        owner.lowerVolumeBy(6.0) { result = it }
+        scheduler.drain()
+        assertEquals(listOf(6.0), factory.opened.single().lowered)
+        assertEquals(-40.0, result!!.beforeDb, 0.0)
+        assertEquals(-36.0, result!!.outcome.volumeDb, 0.0)
+    }
+
+    /** A refused lowering reports null, so the hold doesn't raise media volume. */
+    @Test
+    fun refusedLowerReportsNothingLowered() {
+        val link = connected()
+        link.lowerResult = { throw DeviceException.Refused("the DAC can't go 30.0 dB below -80.0 dB") }
+        var called = false
+        var result: SessionOwner.Lowered? = SessionOwner.Lowered(0.0, VolumeOutcome(0.0, true, null))
+        owner.lowerVolumeBy(30.0) {
+            called = true
+            result = it
+        }
+        scheduler.drain()
+        assertTrue(called)
+        assertNull(result)
+        assertEquals(0, link.closed)
+    }
+
+    /** A lowering with no DAC attached reports null and opens nothing. */
+    @Test
+    fun lowerWithoutADacReportsNothingLowered() {
+        var called = false
+        owner.lowerVolumeBy(6.0) { called = it == null }
+        scheduler.drain()
+        assertTrue(called)
+        assertTrue(factory.opened.isEmpty())
     }
 
     /** A refusal from Rust is shown and the session stays open. */

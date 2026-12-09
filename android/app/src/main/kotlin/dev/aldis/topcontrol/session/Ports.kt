@@ -53,6 +53,9 @@ interface DacLink {
 
     fun setPeqPreset(preset: PeqPreset): SettingOutcome
 
+    /** At least [db] quieter, not held by the floor; mute stays as it was. */
+    fun lowerVolumeBy(db: Double): VolumeOutcome
+
     /** Ends the session and gives the USB interface back. Idempotent. */
     fun close()
 }
