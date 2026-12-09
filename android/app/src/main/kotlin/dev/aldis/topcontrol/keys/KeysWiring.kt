@@ -7,9 +7,9 @@ import dev.aldis.topcontrol.session.SessionView
  * How the session's views and the app's visibility drive the bar, the
  * service switch and the media-volume hold. Main thread only.
  *
- * The hold only hears about phase changes, because its route needs the
- * DAC attached and permitted; that's how a permission grant or an attach
- * starts a route session. Sessions opening and closing, and the app
+ * The hold hears about phase changes, because its one try per attach
+ * needs the DAC attached and permitted; that's how a plug-in or a
+ * permission grant starts one. Sessions opening and closing, and the app
  * coming to the front, are not chances to raise media volume again.
  */
 class KeysWiring(

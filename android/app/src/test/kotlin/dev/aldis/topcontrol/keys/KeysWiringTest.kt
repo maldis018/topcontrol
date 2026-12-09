@@ -23,18 +23,18 @@ class KeysWiringTest {
     @Before
     fun setUp() {
         remote.onLimits(VolumeLimits(-60.0, -20.0))
-        // The route needs the DAC permitted: off it until the grant.
-        media.onDac = false
+        // The DAC is attached but not permitted until the grant.
+        media.ready = false
     }
 
     private fun view(phase: Phase, volumeDb: Double? = null) =
         wiring.onView(SessionView(phase, device = volumeDb?.let(::state)))
 
-    /** A permission grant (the route appearing) is the one try; reopening sessions and showing the app add none. */
+    /** A permission grant (the attach becoming usable) is the one try; reopening sessions and showing the app add none. */
     @Test
     fun onlyTheRouteAppearingTriesARaise() {
         view(Phase.NEEDS_PERMISSION)
-        media.onDac = true
+        media.ready = true
         view(Phase.CONNECTED, -30.0)
         assertEquals(1, dac.lowerings.size)
         dac.answer(-30.0, -46.0)

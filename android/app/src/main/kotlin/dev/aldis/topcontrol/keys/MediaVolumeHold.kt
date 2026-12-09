@@ -6,11 +6,13 @@ import dev.aldis.topcontrol.session.SessionOwner
 
 /** Android's media volume (STREAM_MUSIC) on the current output, as the hold needs it. */
 interface MediaVolume {
+    /** The E50 II is attached and the app has USB permission for it. */
+    fun dacReady(): Boolean
+
     /**
-     * True only when media is playing out to the E50 II over USB and the
-     * app has USB permission for the DAC. False for the speaker,
-     * headphones and anything else, and whenever it can't be told (before
-     * Android 13 there's no public way to ask).
+     * True only when media is playing out to the E50 II over USB (see
+     * [DacRoute]). False for the speaker, Bluetooth and anything else,
+     * whenever it can't be told, and whenever [dacReady] is false.
      */
     fun routeIsDac(): Boolean
 
@@ -45,7 +47,7 @@ interface DacVolume {
 
 /** Where the media-volume hold stands, for the notice and the help text. */
 enum class HoldStatus {
-    /** Media isn't going to the E50 II (or that can't be told); the hold does nothing. */
+    /** No DAC attached, or media isn't going to it; the hold does nothing. */
     OFF_ROUTE,
 
     /** Media volume is at its maximum on the E50 II route. */
@@ -54,14 +56,20 @@ enum class HoldStatus {
     /** Lowering the DAC before raising media volume. */
     RAISING,
 
-    /** Below the maximum after this route session's one try (the user or Android lowered it since). */
+    /** Below the maximum after this attach's one try (the user or Android lowered it since). */
     BELOW_MAX,
 
-    /** Android didn't let media volume reach the maximum (safe volume or sound dose). */
+    /** Media volume only rose part of the way (Android or the phone held it). */
     SYSTEM_HELD,
+
+    /** Setting media volume had no effect at all (refused by Android or the phone). Not tried again until the app restarts. */
+    UNSUPPORTED,
 
     /** The DAC couldn't be lowered first (or the result didn't cover the raise), so media volume was left alone. */
     NOT_LOWERED,
+
+    /** Media volume or the output changed while the DAC was being lowered; media volume was left alone and the DAC turned back up. */
+    INTERRUPTED,
 
     /** Android didn't give a usable dB figure for the raise, so media volume was left alone. */
     UNMEASURED,
@@ -71,9 +79,9 @@ enum class HoldStatus {
 }
 
 /**
- * Puts Android's media volume at its maximum when the E50 II becomes the
- * media output, so the DAC's own volume is the only volume control (as on
- * the desktop, docs/gui-design.md).
+ * Puts Android's media volume at its maximum once per DAC attach, so the
+ * DAC's own volume is the only volume control (as on the desktop,
+ * docs/gui-design.md).
  *
  * Hearing safety, the desktop's rule: media volume is never raised before
  * the DAC has been lowered by at least the same amount in dB, confirmed by
@@ -82,16 +90,19 @@ enum class HoldStatus {
  * can't be lowered, or the dB figure isn't known, media volume is left
  * alone and the gain-staging guidance is shown.
  *
- * One try per route session, made when the E50 II route appears (media
- * plays to it, and the DAC is attached and permitted). After that, any
- * drop below the maximum (the user, an OEM slider, sound dose) is left
+ * One try per attach: the first time the DAC is attached and permitted
+ * with media playing to it, after a plug-in or after the app starts. Route
+ * changes while it stays attached (Bluetooth coming and going), and any
+ * drop below the maximum (the user, an OEM slider, sound dose), are left
  * alone until the DAC is plugged in again.
  *
- * Android's own limits win. The raise is asked for with no flags; if safe
- * volume or sound dose keeps media volume below the maximum, the hold
- * replaces the held request with the index Android allowed, so no raise is
- * left pending for later, and turns the DAC back up by what media volume
- * didn't rise. Only the E50 II route is ever touched.
+ * Android's own limits win. The raise is asked for with no flags. If media
+ * volume ends below the maximum, the hold replaces the held request with
+ * the index it got, so no raise is left pending for later, and turns the
+ * DAC back up by what media volume didn't rise. If the raise had no effect
+ * at all (some phones, OxygenOS for one, refuse volume changes from apps;
+ * safe volume also refuses outright), it isn't tried again until the app
+ * restarts, so the DAC isn't lowered and restored on every plug-in.
  *
  * Main thread only; [main] brings the lowering's result back to it.
  */
@@ -104,37 +115,53 @@ class MediaVolumeHold(
     companion object {
         private const val EPS_DB = 1e-6
 
-        /** Below the maximum for a reason worth repeating until the route ends. */
-        private val EXPLAINED = setOf(HoldStatus.SYSTEM_HELD, HoldStatus.NOT_LOWERED, HoldStatus.UNMEASURED)
+        /** Below the maximum for a reason worth repeating while the DAC stays attached. */
+        private val EXPLAINED = setOf(
+            HoldStatus.SYSTEM_HELD,
+            HoldStatus.NOT_LOWERED,
+            HoldStatus.INTERRUPTED,
+            HoldStatus.UNMEASURED,
+        )
     }
 
-    private var onRoute = false
+    private var tried = false
+    private var unsupported = false
     private var busy = false
 
     var status = HoldStatus.OFF_ROUTE
         private set
 
-    /**
-     * Media volume, the output, or the DAC's attach or permission changed.
-     * Updates the status. A route that just appeared gets its one try.
-     */
+    /** Media volume, the output, or the DAC's attach or permission changed. */
     fun onAudioChanged() {
-        val wasOnRoute = onRoute
-        refresh()
-        if (onRoute && !wasOnRoute) attempt()
-    }
-
-    private fun refresh() {
-        onRoute = media.routeIsDac()
-        if (!onRoute) {
+        if (!media.dacReady()) {
+            // The attach ended; the next one gets its own try.
+            tried = false
             set(HoldStatus.OFF_ROUTE)
             return
         }
-        if (busy) return
+        refresh()
+        // A re-plug during a lowering takes that lowering as its try:
+        // attempt() starts nothing while one runs.
+        if (status != HoldStatus.OFF_ROUTE && !tried) {
+            tried = true
+            attempt()
+        }
+    }
+
+    private fun refresh() {
+        if (!media.routeIsDac()) {
+            set(HoldStatus.OFF_ROUTE)
+            return
+        }
+        if (busy) {
+            set(HoldStatus.RAISING)
+            return
+        }
         set(
             when {
                 media.isFixed() -> HoldStatus.FIXED
                 media.index() >= media.maxIndex() -> HoldStatus.AT_MAX
+                unsupported -> HoldStatus.UNSUPPORTED
                 status in EXPLAINED -> status
                 else -> HoldStatus.BELOW_MAX
             },
@@ -142,7 +169,8 @@ class MediaVolumeHold(
     }
 
     private fun attempt() {
-        // refresh() just ran: fixed or already at the maximum need nothing.
+        // refresh() just ran: fixed, already at the maximum, unsupported, or
+        // a lowering already running (RAISING) need nothing.
         if (status != HoldStatus.BELOW_MAX) return
         val from = media.index()
         val max = media.maxIndex()
@@ -166,9 +194,11 @@ class MediaVolumeHold(
             return
         }
         // Raise only what the lowering covered: still the E50 II, and from
-        // no lower than the index it was measured at.
+        // no lower than the index it was measured at. Otherwise give the
+        // lowering back.
         if (!media.routeIsDac() || media.index() < from) {
-            set(HoldStatus.BELOW_MAX)
+            restore(lowered.outcome.volumeDb, deficit)
+            set(HoldStatus.INTERRUPTED)
             refresh()
             return
         }
@@ -179,25 +209,30 @@ class MediaVolumeHold(
             set(HoldStatus.AT_MAX)
             return
         }
-        // Android held the raise. With safe volume active, AudioService
-        // keeps it as a pending command (SoundDoseHelper.mPendingVolumeCommand)
+        // Held below the maximum. With safe volume active, AudioService keeps
+        // the raise as a pending command (SoundDoseHelper.mPendingVolumeCommand)
         // and applies it whenever the user confirms the warning, which could
         // be long after the DAC was turned back up. AudioService.setStreamVolume
-        // calls SoundDoseHelper.invalidatePendingVolumeCommand() before its
-        // own safe-volume check, so setting the index Android allowed drops
-        // the held raise.
+        // calls SoundDoseHelper.invalidatePendingVolumeCommand() before its own
+        // safe-volume check, so setting the index it got drops the held raise.
         media.setIndex(reached)
-        set(HoldStatus.SYSTEM_HELD)
+        if (reached <= from) {
+            unsupported = true
+            set(HoldStatus.UNSUPPORTED)
+        } else {
+            set(HoldStatus.SYSTEM_HELD)
+        }
         restore(lowered.outcome.volumeDb, media.dbAt(max) - media.dbAt(reached))
     }
 
     /**
      * Turns the DAC back up by [uncovered] dB, the part of the lowering
-     * that media volume didn't make up, from the [lowered] level. The DAC
-     * then ends at its old level less what media volume did rise, never
-     * above it, since the lowering covered at least the whole deficit.
-     * Skipped when the target is under the floor, where setVolumeDb would
-     * go to the floor instead (louder than the target), or isn't a number.
+     * that media volume didn't make up, from the confirmed [lowered] level.
+     * The DAC then ends at its old level less what media volume did rise,
+     * never above it, since the lowering covered at least the whole
+     * deficit. Skipped when the target is under the floor, where
+     * setVolumeDb would go to the floor instead (louder than the target),
+     * or isn't a number.
      */
     private fun restore(lowered: Double, uncovered: Double) {
         val target = lowered + uncovered
@@ -215,7 +250,9 @@ class MediaVolumeHold(
 /** What to tell the user about [status] in the help text, or null when there's nothing to say. */
 fun holdMessage(status: HoldStatus): Int? = when (status) {
     HoldStatus.SYSTEM_HELD -> R.string.keys_hold_system_held
+    HoldStatus.UNSUPPORTED -> R.string.keys_hold_unsupported
     HoldStatus.NOT_LOWERED -> R.string.keys_hold_not_lowered
+    HoldStatus.INTERRUPTED -> R.string.keys_hold_interrupted
     HoldStatus.UNMEASURED -> R.string.keys_hold_unmeasured
     HoldStatus.BELOW_MAX -> R.string.keys_hold_below_max
     HoldStatus.OFF_ROUTE, HoldStatus.AT_MAX, HoldStatus.RAISING, HoldStatus.FIXED -> null
@@ -225,5 +262,10 @@ fun holdMessage(status: HoldStatus): Int? = when (status) {
  * Whether the hold gave up, so the user should hear about it as it
  * happens. BELOW_MAX and RAISING pass on every raise and say nothing yet.
  */
-fun HoldStatus.gaveUp(): Boolean =
-    this == HoldStatus.SYSTEM_HELD || this == HoldStatus.NOT_LOWERED || this == HoldStatus.UNMEASURED
+fun HoldStatus.gaveUp(): Boolean = this in setOf(
+    HoldStatus.SYSTEM_HELD,
+    HoldStatus.UNSUPPORTED,
+    HoldStatus.NOT_LOWERED,
+    HoldStatus.INTERRUPTED,
+    HoldStatus.UNMEASURED,
+)

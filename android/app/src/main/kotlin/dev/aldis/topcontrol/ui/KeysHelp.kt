@@ -47,5 +47,6 @@ private val GAPS = listOf(
     R.string.keys_help_gap_music_app,
     R.string.keys_help_gap_quick_settings,
     R.string.keys_help_gap_playing,
+    R.string.keys_help_gap_media_volume,
     R.string.keys_help_gap_first_press,
 )

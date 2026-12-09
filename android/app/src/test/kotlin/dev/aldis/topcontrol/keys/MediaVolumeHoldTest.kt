@@ -14,6 +14,7 @@ import org.junit.Test
  * volume keeps it, until another set replaces it.
  */
 class FakeMediaVolume : MediaVolume {
+    var ready = true
     var onDac = true
     var fixed = false
     var level = 8
@@ -24,7 +25,9 @@ class FakeMediaVolume : MediaVolume {
     var pendingRaise = false
     val sets = mutableListOf<Int>()
 
-    override fun routeIsDac() = onDac
+    override fun dacReady() = ready
+
+    override fun routeIsDac() = ready && onDac
 
     override fun isFixed() = fixed
 
@@ -80,14 +83,22 @@ class MediaVolumeHoldTest {
     private val statuses = mutableListOf<HoldStatus>()
     private val hold = MediaVolumeHold(media, dac, scheduler) { statuses += it }
 
-    /** The E50 II route appears (the hold starts off it). */
-    private fun routeAppears() {
-        media.onDac = true
+    /** The DAC is plugged in (attached and permitted), with media playing to it. */
+    private fun attach() {
+        media.ready = true
         hold.onAudioChanged()
     }
 
-    private fun routeGoes() {
+    private fun detach() {
+        media.ready = false
+        hold.onAudioChanged()
+    }
+
+    /** Media moves to another output (Bluetooth earbuds, say) and back, with the DAC still attached. */
+    private fun routeRoundTrip() {
         media.onDac = false
+        hold.onAudioChanged()
+        media.onDac = true
         hold.onAudioChanged()
     }
 
@@ -99,7 +110,7 @@ class MediaVolumeHoldTest {
     /** Media volume is raised only after the DAC was lowered by the same number of dB, confirmed. */
     @Test
     fun raisesOnlyAfterAConfirmedLower() {
-        routeAppears()
+        attach()
         assertEquals(listOf(16.0), dac.lowerings)
         assertEquals(0, media.raises)
         assertEquals(HoldStatus.RAISING, hold.status)
@@ -113,7 +124,7 @@ class MediaVolumeHoldTest {
     /** A lowering that failed leaves media volume alone. */
     @Test
     fun failedLowerDoesNotRaise() {
-        routeAppears()
+        attach()
         dac.fail()
         scheduler.drain()
         assertEquals(0, media.raises)
@@ -123,7 +134,7 @@ class MediaVolumeHoldTest {
     /** A lowering that covered less than the raise (the DAC hit its bottom, say) leaves media volume alone. */
     @Test
     fun lowerThatDoesNotCoverTheRaiseDoesNotRaise() {
-        routeAppears()
+        attach()
         answer(beforeDb = -30.0, afterDb = -45.5)
         assertEquals(0, media.raises)
         assertEquals(HoldStatus.NOT_LOWERED, hold.status)
@@ -132,32 +143,44 @@ class MediaVolumeHoldTest {
     /** A lowering that sent nothing leaves media volume alone, whatever volume it reports. */
     @Test
     fun lowerThatSentNothingDoesNotRaise() {
-        routeAppears()
+        attach()
         answer(beforeDb = -30.0, afterDb = -60.0, sent = false)
         assertEquals(0, media.raises)
     }
 
-    /** A failed lowering isn't retried in the same route session, only after a re-plug. */
+    /** A failed lowering isn't retried while the DAC stays attached, only after a re-plug. */
     @Test
-    fun failedLowerWaitsForANewRouteSession() {
-        routeAppears()
+    fun failedLowerWaitsForAReplug() {
+        attach()
         dac.fail()
         scheduler.drain()
         hold.onAudioChanged()
-        hold.onAudioChanged()
+        routeRoundTrip()
         assertEquals(1, dac.lowerings.size)
-        routeGoes()
-        routeAppears()
+        detach()
+        attach()
         assertEquals(2, dac.lowerings.size)
     }
 
-    /** More changes in the same route session, after a raise, send no further lowering. */
+    /** A Bluetooth round trip while the DAC stays attached doesn't undo a drop the user chose. */
     @Test
-    fun oneTryPerRouteSession() {
-        routeAppears()
+    fun routeRoundTripDoesNotTryAgain() {
+        attach()
         answer(beforeDb = -30.0, afterDb = -46.0)
-        media.level = 12
+        media.level = 8
         hold.onAudioChanged()
+        routeRoundTrip()
+        assertEquals(1, dac.lowerings.size)
+        assertEquals(HoldStatus.BELOW_MAX, hold.status)
+    }
+
+    /** Attached while media plays elsewhere, the one try waits until media comes to the DAC. */
+    @Test
+    fun tryWaitsForMediaToReachTheDac() {
+        media.onDac = false
+        attach()
+        assertTrue(dac.lowerings.isEmpty())
+        media.onDac = true
         hold.onAudioChanged()
         assertEquals(1, dac.lowerings.size)
     }
@@ -166,77 +189,95 @@ class MediaVolumeHoldTest {
     @Test
     fun offTheDacRouteNothingHappens() {
         media.onDac = false
+        attach()
         hold.onAudioChanged()
+        media.ready = false
+        media.onDac = true
         hold.onAudioChanged()
         assertTrue(dac.lowerings.isEmpty())
         assertEquals(0, media.raises)
         assertEquals(HoldStatus.OFF_ROUTE, hold.status)
     }
 
-    /** If the route leaves the E50 II while the DAC is being lowered, media volume isn't raised. */
+    /** If the route leaves the E50 II while the DAC is being lowered, media volume isn't raised, the lowering is given back, and the user is told. */
     @Test
-    fun routeChangeDuringTheLowerDoesNotRaise() {
-        routeAppears()
+    fun routeChangeDuringTheLowerGivesItBack() {
+        attach()
         media.onDac = false
         answer(beforeDb = -30.0, afterDb = -46.0)
         assertEquals(0, media.raises)
+        assertEquals(listOf(-30.0), dac.restores)
+        assertEquals(HoldStatus.OFF_ROUTE, hold.status)
+        assertTrue(HoldStatus.INTERRUPTED in statuses)
     }
 
-    /** If media volume dropped while the DAC was being lowered, the lowering no longer covers the raise. */
+    /** If media volume dropped while the DAC was being lowered, the raise isn't made and the lowering is given back. */
     @Test
-    fun mediaDropDuringTheLowerDoesNotRaise() {
-        routeAppears()
+    fun mediaDropDuringTheLowerGivesItBack() {
+        attach()
         media.level = 4
         answer(beforeDb = -30.0, afterDb = -46.0)
         assertEquals(0, media.raises)
-        assertEquals(HoldStatus.BELOW_MAX, hold.status)
+        assertEquals(listOf(-30.0), dac.restores)
+        assertEquals(HoldStatus.INTERRUPTED, hold.status)
+        assertTrue(hold.status.gaveUp())
     }
 
-    /** A raise Android holds (safe volume) is replaced at once by the index it allowed, so nothing stays pending. */
+    /** A raise Android holds part of the way is replaced at once by the index it got, so nothing stays pending. */
     @Test
     fun heldRaiseIsNotLeftPending() {
-        media.heldAt = 8
-        routeAppears()
+        media.heldAt = 12
+        attach()
         answer(beforeDb = -30.0, afterDb = -46.0)
         assertEquals(HoldStatus.SYSTEM_HELD, hold.status)
-        assertEquals(listOf(8), media.sets)
+        assertEquals(listOf(12), media.sets)
         assertFalse(media.pendingRaise)
-    }
-
-    /** A refused raise turns the DAC back up by the whole lowering, to where it was. */
-    @Test
-    fun refusedRaiseRestoresTheDac() {
-        media.heldAt = 8
-        routeAppears()
-        answer(beforeDb = -30.0, afterDb = -46.0)
-        assertEquals(listOf(-30.0), dac.restores)
     }
 
     /** A partly held raise turns the DAC back up only by what media volume didn't rise. */
     @Test
     fun partialRaiseRestoresTheUncoveredPart() {
         media.heldAt = 12
-        routeAppears()
+        attach()
         answer(beforeDb = -30.0, afterDb = -46.0)
         // Media rose 8 dB of the 16, so the DAC goes back up 8 dB: 8 dB under where it was.
         assertEquals(listOf(-38.0), dac.restores)
-        assertEquals(HoldStatus.SYSTEM_HELD, hold.status)
+    }
+
+    /**
+     * A raise with no effect at all (OxygenOS refusing apps, or safe
+     * volume refusing outright): nothing left pending, the DAC back where
+     * it was, the user told, and no lower and raise on later plug-ins.
+     */
+    @Test
+    fun raiseWithNoEffectIsNotTriedAgain() {
+        media.heldAt = 8
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        assertEquals(HoldStatus.UNSUPPORTED, hold.status)
+        assertTrue(hold.status.gaveUp())
+        assertFalse(media.pendingRaise)
+        assertEquals(listOf(-30.0), dac.restores)
+        detach()
+        attach()
+        assertEquals(1, dac.lowerings.size)
+        assertEquals(HoldStatus.UNSUPPORTED, hold.status)
     }
 
     /** A restore that would land under the floor is skipped, since setVolumeDb would go to the floor (louder) instead. */
     @Test
     fun restoreUnderTheFloorIsSkipped() {
         media.heldAt = 8
-        routeAppears()
+        attach()
         answer(beforeDb = -70.0, afterDb = -86.0)
         assertTrue(dac.restores.isEmpty())
     }
 
-    /** Android holding the raise is accepted: no further tries on this route. */
+    /** Android holding the raise is accepted: no further tries while the DAC stays attached. */
     @Test
     fun systemHoldIsNotRetried() {
         media.heldAt = 10
-        routeAppears()
+        attach()
         answer(beforeDb = -30.0, afterDb = -46.0)
         hold.onAudioChanged()
         assertEquals(HoldStatus.SYSTEM_HELD, hold.status)
@@ -244,22 +285,22 @@ class MediaVolumeHoldTest {
         assertEquals(1, media.raises)
     }
 
-    /** A new E50 II route session (the route left and came back) gets its own try. */
+    /** A re-plug gets its own try. */
     @Test
-    fun newRouteSessionTriesAgain() {
+    fun replugTriesAgain() {
         media.heldAt = 10
-        routeAppears()
+        attach()
         answer(beforeDb = -30.0, afterDb = -46.0)
-        routeGoes()
-        routeAppears()
+        detach()
+        attach()
         assertEquals(2, dac.lowerings.size)
     }
 
-    /** A drop below the maximum later in the route session isn't fought; it's only shown. */
+    /** A drop below the maximum later in the attach isn't fought; it's only shown. */
     @Test
     fun laterDropIsNotFought() {
         media.level = 16
-        routeAppears()
+        attach()
         assertEquals(HoldStatus.AT_MAX, hold.status)
         media.level = 12
         hold.onAudioChanged()
@@ -272,8 +313,8 @@ class MediaVolumeHoldTest {
     fun unmeasurableRaiseIsLeftAlone() {
         for (bad in listOf(Double.NEGATIVE_INFINITY, Double.NaN, 0.0)) {
             media.db = { i -> if (i == media.level && bad != 0.0) bad else 0.0 }
-            routeGoes()
-            routeAppears()
+            detach()
+            attach()
             assertEquals(HoldStatus.UNMEASURED, hold.status)
         }
         assertTrue(dac.lowerings.isEmpty())
@@ -284,24 +325,29 @@ class MediaVolumeHoldTest {
     @Test
     fun fixedVolumeIsLeftAlone() {
         media.fixed = true
-        routeAppears()
+        attach()
         assertTrue(dac.lowerings.isEmpty())
         assertEquals(HoldStatus.FIXED, hold.status)
     }
 
-    /** Changes while a lowering is running don't start a second one. */
+    /** A re-plug while a lowering is running takes that lowering as its try, so a later drop isn't fought. */
     @Test
     fun oneLowerAtATime() {
-        routeAppears()
-        routeGoes()
-        routeAppears()
+        attach()
+        detach()
+        attach()
+        assertEquals(HoldStatus.RAISING, hold.status)
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        media.level = 8
+        hold.onAudioChanged()
         assertEquals(1, dac.lowerings.size)
+        assertEquals(HoldStatus.BELOW_MAX, hold.status)
     }
 
     /** Each status is reported once, as it changes. */
     @Test
     fun statusChangesAreReported() {
-        routeAppears()
+        attach()
         answer(beforeDb = -30.0, afterDb = -46.0)
         hold.onAudioChanged()
         assertEquals(listOf(HoldStatus.BELOW_MAX, HoldStatus.RAISING, HoldStatus.AT_MAX), statuses)
@@ -313,13 +359,16 @@ class HoldStatusTest {
     @Test
     fun onlyGivingUpIsToldAtOnce() {
         val told = HoldStatus.entries.filter { it.gaveUp() }.toSet()
-        assertEquals(setOf(HoldStatus.SYSTEM_HELD, HoldStatus.NOT_LOWERED, HoldStatus.UNMEASURED), told)
+        assertEquals(
+            setOf(HoldStatus.SYSTEM_HELD, HoldStatus.UNSUPPORTED, HoldStatus.NOT_LOWERED, HoldStatus.INTERRUPTED, HoldStatus.UNMEASURED),
+            told,
+        )
     }
 
     /** Every state the hold can stop in below the maximum has a message for the help text. */
     @Test
     fun everyStateBelowTheMaximumIsExplained() {
-        for (s in listOf(HoldStatus.SYSTEM_HELD, HoldStatus.NOT_LOWERED, HoldStatus.UNMEASURED, HoldStatus.BELOW_MAX)) {
+        for (s in HoldStatus.entries.filter { it.gaveUp() } + HoldStatus.BELOW_MAX) {
             assertTrue(s.name, holdMessage(s) != null)
         }
     }

@@ -1,39 +1,32 @@
 package dev.aldis.topcontrol.keys
 
+import android.annotation.SuppressLint
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.util.Log
 
-/**
- * [MediaVolume] over AudioManager. The route counts as the E50 II only when
- * all of these hold: Android 13 or later (the first with a public way to
- * ask which device media plays to), media plays to a USB audio device,
- * it's the only USB audio output, and the E50 II is attached with USB
- * permission ([dacReady], from UsbManager by vendor and product ID). AudioDeviceInfo carries no USB
- * IDs, so the attached DAC stands in for them; the phone has one USB-C port.
- * Anything else is "not the DAC", and the hold leaves media volume alone.
- */
+/** [MediaVolume] over AudioManager. Which output counts as the E50 II is [DacRoute.pick]. */
 class AndroidMediaVolume(
     private val audio: AudioManager,
-    private val dacReady: () -> Boolean,
+    private val ready: () -> Boolean,
 ) : MediaVolume {
     companion object {
         private const val TAG = "MediaVolume"
-        private val USB_TYPES = setOf(AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET)
         private val MEDIA = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
     }
 
-    private fun dacDevice(): AudioDeviceInfo? {
-        if (Build.VERSION.SDK_INT < 33 || !dacReady()) return null
-        val usbOutputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type in USB_TYPES }
-        if (usbOutputs.size != 1) return null
-        val only = usbOutputs.single()
-        return audio.getAudioDevicesForAttributes(MEDIA).firstOrNull { it.id == only.id }
-    }
+    @SuppressLint("NewApi") // DacRoute.pick only asks for the media devices on Android 13 and later.
+    private fun dacOutput(): AudioOutput? = DacRoute.pick(
+        Build.VERSION.SDK_INT,
+        ready(),
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { AudioOutput(it.id, it.type) },
+    ) { audio.getAudioDevicesForAttributes(MEDIA).map { it.id } }
 
-    override fun routeIsDac(): Boolean = dacDevice() != null
+    override fun dacReady(): Boolean = ready()
+
+    override fun routeIsDac(): Boolean = dacOutput() != null
 
     override fun isFixed(): Boolean = audio.isVolumeFixed
 
@@ -42,8 +35,8 @@ class AndroidMediaVolume(
     override fun maxIndex(): Int = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
 
     override fun dbAt(index: Int): Double {
-        val device = dacDevice() ?: return Double.NaN
-        // dacDevice() only returns these two types; named here for the API's type check.
+        val device = dacOutput() ?: return Double.NaN
+        // Named here for the API's type check; DacRoute only picks these two.
         val type = if (device.type == AudioDeviceInfo.TYPE_USB_HEADSET) {
             AudioDeviceInfo.TYPE_USB_HEADSET
         } else {
@@ -69,7 +62,7 @@ class AndroidMediaVolume(
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
         } catch (e: SecurityException) {
             // Do Not Disturb can refuse volume changes; the hold reads the
-            // index back and reports it as held.
+            // index back and reports it.
             Log.w(TAG, "media volume change refused", e)
         }
     }
