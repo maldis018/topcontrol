@@ -173,3 +173,42 @@ jobs:
         run: cargo check --locked --target aarch64-linux-android -p topctl-proto -p topctl-device -p topctl-android
       - name: clippy
         run: cargo clippy --locked --target aarch64-linux-android -p topctl-proto -p topctl-device -p topctl-android -- -D warnings
+
+  # The Android app (android/): the safety grep's own tests, the app's unit
+  # tests, and a debug APK. The APK build runs cargo-ndk for topctl-android,
+  # generates its UniFFI Kotlin bindings, and runs the safety grep again
+  # (preBuild, and on the merged manifest before packaging).
+  android-apk:
+    name: android (apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;30.0.16248370
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+      - uses: gradle/actions/setup-gradle@v4
+      - name: safety grep tests
+        run: android/scripts/test-safety-grep.sh
+      - name: debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug
+      - name: unit tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest
+      - name: upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: topcontrol-android-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
