@@ -206,6 +206,8 @@ jobs:
       - name: unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest
+      - name: merged-manifest check runs before APK and bundle packaging
+        run: android/scripts/check-safety-wiring.sh
       - name: upload APK
         uses: actions/upload-artifact@v4
         with:
