@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings for the volume keys, the keys service and the media-volume hold (the keys layer's own file). -->
+<resources>
+    <string name="keys_channel_name">Volume keys</string>
+    <string name="keys_channel_description">Shown while the volume keys control the DAC.</string>
+    <string name="keys_notification_title">Volume keys control the DAC</string>
+    <string name="keys_notification_text">While the DAC is plugged in, the phone\'s volume keys change its volume.</string>
+
+    <string name="keys_help_title">Volume keys</string>
+    <string name="keys_help_body">While the DAC is plugged in, the phone\'s volume keys change the DAC\'s volume, 0.5 dB per press (1 dB below -50 dB), within your floor and ceiling. They work with the app open, in the background and with the screen off. The system volume bar shows the DAC\'s volume and can be dragged.</string>
+    <string name="keys_help_gaps_title">Known gaps</string>
+    <string name="keys_help_gap_music_app">While a music app is on screen, the keys change Android\'s media volume instead of the DAC (an Android 15 rule that hands the keys to the app in front).</string>
+    <string name="keys_help_gap_quick_settings">Some phones\' Quick Settings volume sliders move Android\'s media volume, not the DAC.</string>
+    <string name="keys_help_gap_playing">To get the keys in the background, the app tells Android it is playing although it plays nothing. That is a workaround and a future Android release could stop it working.</string>
+    <string name="keys_help_gap_first_press">After 30 seconds without a press, the app lets go of the DAC. The next press reconnects first, so it takes a little longer.</string>
+
+    <string name="keys_gain_title">Gain staging</string>
+    <string name="keys_gain_body">For the best sound and the safest levels, keep Android\'s media volume at its maximum while the E50 II is the output and use the DAC\'s volume for everything else. Before raising media volume, turn the DAC down (to about -50 dB), then raise media volume to the top and set your listening level on the DAC. Use the DAC\'s low output level and your amplifier\'s low gain.</string>
+    <string name="keys_background_off">Volume keys work only with the app open: the app couldn\'t start its background service (%1$s).</string>
+    <string name="keys_hold_toast">Android\'s media volume was left below its maximum. See Volume keys in About for gain staging.</string>
+    <string name="keys_hold_system_held">Android didn\'t let the app raise media volume to its maximum (a hearing-safety limit), and the app won\'t override that. It turned the DAC back up by the part media volume couldn\'t make up, as far as your floor, your ceiling and the 6 dB step limit allow, so the level is no louder than before. If you want the full range, turn the DAC down first, then raise media volume yourself.</string>
+    <string name="keys_hold_not_lowered">Media volume isn\'t at its maximum, and the app couldn\'t turn the DAC down first, so it left media volume alone.</string>
+    <string name="keys_hold_below_max">Media volume isn\'t at its maximum. The app only raises it when the E50 II is plugged in, turning the DAC down by the same amount first, and leaves it alone after that. To raise it yourself, turn the DAC down first.</string>
+    <string name="keys_hold_unmeasured">Media volume isn\'t at its maximum, and Android didn\'t say how much louder the maximum is, so the app left it alone.</string>
+</resources>
