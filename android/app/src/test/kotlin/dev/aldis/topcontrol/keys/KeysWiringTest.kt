@@ -2,6 +2,7 @@ package dev.aldis.topcontrol.keys
 
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.session.FakeScheduler
+import dev.aldis.topcontrol.session.Note
 import dev.aldis.topcontrol.session.Phase
 import dev.aldis.topcontrol.session.SessionView
 import dev.aldis.topcontrol.session.state
@@ -18,7 +19,8 @@ class KeysWiringTest {
     private val switch = ServiceSwitch(start = { starts += "start" }, stop = { starts += "stop" })
     private val bar = FakeBar()
     private val remote = RemoteVolume(bar)
-    private val wiring = KeysWiring(remote, switch, hold)
+    private val released = mutableListOf<String>()
+    private val wiring = KeysWiring(remote, switch, hold) { released += it }
 
     @Before
     fun setUp() {
@@ -29,6 +31,9 @@ class KeysWiringTest {
 
     private fun view(phase: Phase, volumeDb: Double? = null) =
         wiring.onView(SessionView(phase, device = volumeDb?.let(::state)))
+
+    private fun failedOpen(seq: Long) =
+        wiring.onView(SessionView(Phase.DISCONNECTED, note = Note.ConnectFailed("timed out"), noteSeq = seq))
 
     /** A permission grant (the attach becoming usable) is the one try; reopening sessions and showing the app add none. */
     @Test
@@ -58,5 +63,39 @@ class KeysWiringTest {
         assertEquals("show 40", bar.calls.last())
         view(Phase.NO_DEVICE)
         assertEquals(listOf("start", "stop"), starts)
+    }
+
+    /** Opens that keep failing give the keys back to Android and say why, so the phone's own volume works again. */
+    @Test
+    fun failingOpensReleaseTheKeys() {
+        wiring.onVisible(true)
+        view(Phase.CONNECTED, -40.0)
+        failedOpen(1)
+        assertEquals(listOf("start"), starts)
+        failedOpen(2)
+        assertEquals(listOf("start", "stop"), starts)
+        assertEquals(listOf("timed out"), released)
+    }
+
+    /** An open that works between two failures starts the count again. */
+    @Test
+    fun aWorkingOpenResetsTheCount() {
+        wiring.onVisible(true)
+        view(Phase.CONNECTED, -40.0)
+        failedOpen(1)
+        view(Phase.CONNECTED, -40.0)
+        failedOpen(2)
+        assertEquals(listOf("start"), starts)
+        assertEquals(emptyList<String>(), released)
+    }
+
+    /** The same failure seen in two views (a volume change, say) counts once. */
+    @Test
+    fun oneFailureCountsOnce() {
+        wiring.onVisible(true)
+        view(Phase.CONNECTED, -40.0)
+        failedOpen(1)
+        failedOpen(1)
+        assertEquals(emptyList<String>(), released)
     }
 }

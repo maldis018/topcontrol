@@ -97,4 +97,17 @@ class ServiceSwitchTest {
         switch.onPhase(Phase.DISCONNECTED)
         assertEquals(listOf("start", "start"), calls)
     }
+
+    /** Releasing the keys stops the service and keeps it stopped until the app is shown again. */
+    @Test
+    fun releaseStopsUntilTheAppShowsAgain() {
+        switch.onVisible(true)
+        switch.onPhase(Phase.CONNECTED)
+        switch.release()
+        switch.onPhase(Phase.DISCONNECTED)
+        assertEquals(listOf("start", "stop"), calls)
+        switch.onVisible(false)
+        switch.onVisible(true)
+        assertEquals(listOf("start", "stop", "start"), calls)
+    }
 }

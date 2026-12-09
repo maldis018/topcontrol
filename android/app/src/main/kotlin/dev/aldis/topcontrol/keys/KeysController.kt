@@ -94,7 +94,9 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     }
 
     private val switch = ServiceSwitch(start = ::startService, stop = ::stopService)
-    private val wiring = KeysWiring(remote, switch, hold)
+    private val wiring = KeysWiring(remote, switch, hold) { why ->
+        Toast.makeText(app, app.getString(R.string.keys_released, why), Toast.LENGTH_LONG).show()
+    }
 
     init {
         app.registerActivityLifecycleCallbacks(this)

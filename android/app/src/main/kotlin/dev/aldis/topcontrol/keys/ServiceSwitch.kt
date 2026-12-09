@@ -49,6 +49,19 @@ class ServiceSwitch(private val start: () -> Unit, private val stop: () -> Unit)
         failed = true
     }
 
+    /**
+     * Gives the keys back to Android (the DAC isn't answering): stops the
+     * service if it runs, and doesn't start it again until the app is
+     * visible again or the DAC's attach changes.
+     */
+    fun release() {
+        failed = true
+        if (running) {
+            running = false
+            stop()
+        }
+    }
+
     /** The service that last received start [startToken] stopped (the system, the user, or our own stop). */
     fun onStopped(startToken: Long) {
         if (startToken == token) running = false
