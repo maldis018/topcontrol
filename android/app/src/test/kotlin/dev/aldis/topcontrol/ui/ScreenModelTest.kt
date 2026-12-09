@@ -274,6 +274,12 @@ class NoteMappingTest {
         assertFalse(isBrief(Note.ClosedWhenIdle))
     }
 
+    /** Taking the ceiling from the current volume leaves the floor the user set. */
+    @Test
+    fun suggestedCeilingKeepsTheFloor() {
+        assertEquals(VolumeLimits(-45.0, -10.0), withCeilingOf(VolumeLimits(-45.0, -20.0), VolumeLimits(-60.0, -10.0)))
+    }
+
     /** A save that came back different says so. */
     @Test
     fun savedLimitsAreAdjustedWhenTheyDiffer() {

@@ -139,6 +139,79 @@ class LimitsStoreTest {
         }
         assertTrue(logs.single().contains("damaged"))
         assertEquals(VolumeLimits(-50.0, -30.0), withStore(file) { it.limits.value })
+        assertEquals(null, withStore(file) { it.problem.value })
+    }
+
+    /**
+     * The reset is remembered in the file: a process killed before the user
+     * looked at the warning still shows it on the next start.
+     */
+    @Test
+    fun resetIsReportedAgainAfterARestart() {
+        val file = dir.root.resolve("damaged.preferences_pb")
+        file.writeBytes(ByteArray(64) { 0xFF.toByte() })
+        withStore(file) { assertEquals(LimitsProblem.RESET, it.problem.value) }
+        withStore(file) {
+            assertEquals(LimitsProblem.RESET, it.problem.value)
+            assertEquals(DEFAULTS, it.limits.value)
+        }
+    }
+
+    /** Dismissing the reset is remembered too, and keeps the defaults. */
+    @Test
+    fun acknowledgedResetIsNotReportedAgain() {
+        val file = dir.root.resolve("damaged.preferences_pb")
+        file.writeBytes(ByteArray(64) { 0xFF.toByte() })
+        withStore(file) { runBlocking { it.acknowledge() } }
+        withStore(file) {
+            assertEquals(null, it.problem.value)
+            assertEquals(DEFAULTS, it.limits.value)
+        }
+    }
+
+    /** A save after a reset settles it for good. */
+    @Test
+    fun savedLimitsEndTheResetForGood() {
+        val file = dir.root.resolve("damaged.preferences_pb")
+        file.writeBytes(ByteArray(64) { 0xFF.toByte() })
+        withStore(file) { runBlocking { it.set(VolumeLimits(-50.0, -30.0)) } }
+        withStore(file) {
+            assertEquals(null, it.problem.value)
+            assertEquals(VolumeLimits(-50.0, -30.0), it.limits.value)
+        }
+    }
+
+    /** A reset that can't be cleared on disk stays on screen, so it isn't lost. */
+    @Test
+    fun acknowledgeThatCannotBeSavedKeepsTheReset() {
+        val flagged = object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = flowOf(
+                androidx.datastore.preferences.core.preferencesOf(
+                    androidx.datastore.preferences.core.booleanPreferencesKey("limits_reset") to true,
+                ),
+            )
+
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                throw IOException("disk full")
+        }
+        val limits = open(flagged)
+        assertEquals(LimitsProblem.RESET, limits.problem.value)
+        assertThrows(IOException::class.java) { runBlocking { limits.acknowledge() } }
+        assertEquals(LimitsProblem.RESET, limits.problem.value)
+    }
+
+    /**
+     * Without the native library (an UnsatisfiedLinkError from the bridge)
+     * the app still starts, with fixed limits and a problem to show; the
+     * session then reports the library itself.
+     */
+    @Test
+    fun missingNativeLibraryDoesNotCrashStartup() {
+        val missing: (VolumeLimits) -> VolumeLimits = { throw UnsatisfiedLinkError("libtopctl_android.so") }
+        val limits = LimitsStore.open(store, missing, { throw UnsatisfiedLinkError("libtopctl_android.so") })
+        assertEquals(VolumeLimits(-60.0, -20.0), limits.limits.value)
+        assertEquals(LimitsProblem.UNREADABLE, limits.problem.value)
+        assertThrows(IOException::class.java) { runBlocking { limits.set(VolumeLimits(-50.0, -30.0)) } }
     }
 
     /** A good file, or none, is no problem. */
@@ -162,7 +235,7 @@ class LimitsStoreTest {
         runBlocking { saved.set(VolumeLimits(-50.0, -30.0)) }
         assertEquals(null, saved.problem.value)
         val dismissed = open(broken)
-        dismissed.acknowledge()
+        runBlocking { dismissed.acknowledge() }
         assertEquals(null, dismissed.problem.value)
     }
 

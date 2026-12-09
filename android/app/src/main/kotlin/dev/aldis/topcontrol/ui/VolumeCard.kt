@@ -39,8 +39,8 @@ import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.session.SessionView
 import kotlinx.coroutines.delay
 
-private const val MIN_DB = -99f
-private const val MAX_DB = 0f
+private const val MIN_DB = MIN_VOLUME_DB.toFloat()
+private const val MAX_DB = MAX_VOLUME_DB.toFloat()
 private val ThumbSize = 24.dp
 private const val PENDING_TIMEOUT_MS = 3_000L
 

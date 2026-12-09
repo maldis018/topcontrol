@@ -3,6 +3,7 @@ package dev.aldis.topcontrol.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -10,6 +11,8 @@ import dev.aldis.topcontrol.session.SessionOwner
 import dev.aldis.topcontrol.session.SessionView
 import dev.aldis.topcontrol.settings.LimitsStore
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.io.IOException
 
 private enum class Screen { MAIN, LIMITS, ABOUT }
 
@@ -19,13 +22,22 @@ fun TopControlRoot(session: SessionOwner, limitsStore: LimitsStore, views: State
     val view by views.collectAsStateWithLifecycle()
     val limits by limitsStore.limits.collectAsStateWithLifecycle()
     val limitsProblem by limitsStore.problem.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     var screen by rememberSaveable { mutableStateOf(Screen.MAIN) }
     when (screen) {
         Screen.MAIN -> MainScreen(
             view = view,
             limits = limits,
             limitsProblem = limitsProblem,
-            onDismissLimitsProblem = limitsStore::acknowledge,
+            onDismissLimitsProblem = {
+                scope.launch {
+                    try {
+                        limitsStore.acknowledge()
+                    } catch (e: IOException) {
+                        // Still shown; the user can try again.
+                    }
+                }
+            },
             session = session,
             onOpenLimits = { screen = Screen.LIMITS },
             onOpenAbout = { screen = Screen.ABOUT },

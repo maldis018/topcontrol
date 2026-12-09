@@ -88,7 +88,7 @@ fun LimitsScreen(
                     draft = VolumeLimits(snapToScale(range.start.toDouble()), snapToScale(range.endInclusive.toDouble()))
                     result = null
                 },
-                valueRange = -99f..0f,
+                valueRange = MIN_VOLUME_DB.toFloat()..MAX_VOLUME_DB.toFloat(),
             )
             Button(
                 onClick = {
@@ -107,7 +107,11 @@ fun LimitsScreen(
             ) { Text(stringResource(R.string.limits_save)) }
             OutlinedButton(
                 onClick = {
-                    if (currentVolumeDb != null) draft = firstRunLimits(currentVolumeDb)
+                    // Only the ceiling: the floor stays as the user set it (saving
+                    // keeps the two in order).
+                    if (currentVolumeDb != null) {
+                        draft = withCeilingOf(draft, firstRunLimits(currentVolumeDb))
+                    }
                     result = null
                 },
                 enabled = currentVolumeDb != null,

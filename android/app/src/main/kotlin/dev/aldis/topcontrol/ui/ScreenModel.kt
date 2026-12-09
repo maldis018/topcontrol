@@ -121,9 +121,13 @@ fun requestVolume(previous: PendingVolume?, db: Double, noteSeq: Long): PendingV
 fun shownVolume(pending: PendingVolume?, noteSeq: Long): Double? =
     pending?.takeIf { it.isOpen(noteSeq) }?.db
 
-/** The DAC's volume scale: 0.5 dB steps down to -50 dB, 1 dB below, within -99 to 0. */
+/** The quietest and loudest levels on the DAC's volume scale, for the sliders. */
+const val MIN_VOLUME_DB = -99.0
+const val MAX_VOLUME_DB = 0.0
+
+/** The DAC's volume scale: 0.5 dB steps down to -50 dB, 1 dB below, within [MIN_VOLUME_DB] to [MAX_VOLUME_DB]. */
 fun snapToScale(db: Double): Double {
-    val clamped = db.coerceIn(-99.0, 0.0)
+    val clamped = db.coerceIn(MIN_VOLUME_DB, MAX_VOLUME_DB)
     return if (clamped >= -50.0) (clamped * 2).roundToLong() / 2.0 else clamped.roundToLong().toDouble()
 }
 
@@ -132,8 +136,10 @@ fun snapToScale(db: Double): Double {
 private val INPUTS = listOf(Input.Usb, Input.Optical, Input.Coaxial, Input.Bluetooth)
 private val OUTPUTS = listOf(Output.Rca, Output.Trs, Output.Both)
 
-// The DAC's own option mask for presets isn't used by the desktop app
-// either: all four are listed and the bridge refuses a preset it can't set.
+// What bit n of the DAC's PEQ mask means isn't confirmed, so the mask isn't
+// used (the desktop app doesn't either): all four presets are listed. The
+// bridge only range-checks a preset, it doesn't check the mask, so a
+// preset the DAC doesn't apply is sent and fails the write's readback.
 private val PEQ_PRESETS = listOf(PeqPreset.Off, PeqPreset.Eq1, PeqPreset.Eq2, PeqPreset.Eq3)
 
 private fun <T> offered(all: List<T>, mask: UInt, current: T): List<T> {
@@ -173,3 +179,7 @@ enum class LimitsSaved { AS_ASKED, ADJUSTED }
 
 fun limitsSavedAs(asked: VolumeLimits, stored: VolumeLimits): LimitsSaved =
     if (asked == stored) LimitsSaved.AS_ASKED else LimitsSaved.ADJUSTED
+
+/** [draft] with the ceiling of [suggested] and its own floor: "use the current volume as the ceiling" doesn't touch the floor. */
+fun withCeilingOf(draft: VolumeLimits, suggested: VolumeLimits): VolumeLimits =
+    draft.copy(ceilingDb = suggested.ceilingDb)

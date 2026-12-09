@@ -71,11 +71,13 @@ sealed interface Note {
  * What the screen shows. [device] is the DAC's latest state, and is only set
  * while connected.
  *
- * [noteSeq] goes up by one whenever [note] is replaced by another note, even
- * an equal one, and never goes down, not even across a reconnect. A screen
- * can show each outcome once and tell which requests have been answered: a
- * `StateFlow` drops a view equal to the last, and an operation that repeats
- * its outcome (the same refusal twice) would otherwise go unseen.
+ * [noteSeq] goes up by one whenever the [note] instance changes: a new note,
+ * even an equal one, or the note being cleared. It never goes down, not even
+ * across a reconnect. A screen can show each outcome once and tell which
+ * requests have been answered: a `StateFlow` drops a view equal to the last,
+ * and an operation that repeats its outcome (the same refusal twice) would
+ * otherwise go unseen. The same singleton note twice in a row (such as
+ * [Note.Unplugged]) is one instance and doesn't count again.
  */
 data class SessionView(
     val phase: Phase = Phase.NO_DEVICE,

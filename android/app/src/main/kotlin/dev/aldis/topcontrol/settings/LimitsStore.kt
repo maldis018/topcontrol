@@ -4,9 +4,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.preferencesOf
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.ffi.defaultLimits
 import dev.aldis.topcontrol.ffi.normalizedLimits
@@ -20,14 +22,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Why the limits in force may not be the ones the user saved. */
 enum class LimitsProblem {
-    /** The saved file was damaged and has been replaced: the defaults are in force. */
+    /**
+     * The saved file was damaged and has been replaced: the defaults are in
+     * force. Kept in the file itself, so it is reported on every start
+     * until the user saves new limits or dismisses it.
+     */
     RESET,
 
-    /** The saved file couldn't be read: the defaults are in force, and the file is as it was. */
+    /**
+     * The saved limits couldn't be read (the file, or the native library
+     * that normalizes them): the defaults are in force. Not kept; if the
+     * file is still unreadable the next start reports it again.
+     */
     UNREADABLE,
 }
 
@@ -43,7 +52,8 @@ enum class LimitsProblem {
  *
  * The default ceiling is louder than a user may have chosen, so when saved
  * limits can't be used, [problem] says so, for the screen to tell the user
- * to check them. It stays until [acknowledge] or a successful [set].
+ * to check them. A [LimitsProblem.RESET] stays, across restarts, until
+ * [acknowledge] or a successful [set].
  */
 class LimitsStore private constructor(
     private val store: DataStore<Preferences>,
@@ -57,24 +67,39 @@ class LimitsStore private constructor(
     private val trouble = MutableStateFlow(initialProblem)
     val problem: StateFlow<LimitsProblem?> = trouble.asStateFlow()
 
-    /** The user has seen the [problem]. */
-    fun acknowledge() {
-        trouble.value = null
-    }
-
     // One save at a time, so the file and [limits] end up on the same value.
     private val saving = Mutex()
+
+    /**
+     * The user has seen the [problem]. A reset is cleared in the file too,
+     * so it isn't reported again; if that fails this throws and the problem stays.
+     */
+    suspend fun acknowledge() {
+        saving.withLock {
+            try {
+                store.edit { it.remove(RESET_FLAG) }
+            } catch (e: IOException) {
+                if (trouble.value == LimitsProblem.RESET) throw e
+            }
+            trouble.value = null
+        }
+    }
 
     /**
      * Normalizes and saves [limits]. [limits] changes only once the
      * value is on disk; a failed write throws and leaves it as it was.
      */
     suspend fun set(limits: VolumeLimits) {
-        val normalized = normalize(limits)
+        val normalized = try {
+            normalize(limits)
+        } catch (e: LinkageError) {
+            throw IOException("the native library that normalizes limits is not available", e)
+        }
         saving.withLock {
             store.edit {
                 it[FLOOR] = normalized.floorDb
                 it[CEILING] = normalized.ceilingDb
+                it.remove(RESET_FLAG)
             }
             current.value = normalized
             trouble.value = null
@@ -85,10 +110,16 @@ class LimitsStore private constructor(
         private val FLOOR = doublePreferencesKey("floor_db")
         private val CEILING = doublePreferencesKey("ceiling_db")
 
+        // Written in place of a damaged file, so the reset is remembered.
+        private val RESET_FLAG = booleanPreferencesKey("limits_reset")
+
+        // Used only when the native library that owns the defaults can't be called.
+        private val FALLBACK = VolumeLimits(floorDb = -60.0, ceilingDb = -20.0)
+
         /**
-         * Opens the limits saved in [file]. A damaged file is replaced
-         * (the [problem] is [LimitsProblem.RESET]) rather than left to fail
-         * every later save.
+         * Opens the limits saved in [file]. A damaged file is replaced by
+         * one holding only the reset flag (the [problem] is
+         * [LimitsProblem.RESET]) rather than left to fail every later save.
          */
         fun create(
             file: File,
@@ -97,31 +128,33 @@ class LimitsStore private constructor(
             defaults: () -> VolumeLimits = ::defaultLimits,
             log: (String) -> Unit = {},
         ): LimitsStore {
-            val replaced = AtomicBoolean(false)
             val store = PreferenceDataStoreFactory.create(
                 corruptionHandler = ReplaceFileCorruptionHandler {
                     log("saved limits are damaged, replaced by the defaults: $it")
-                    replaced.set(true)
-                    emptyPreferences()
+                    preferencesOf(RESET_FLAG to true)
                 },
                 scope = scope,
                 produceFile = { file },
             )
-            return open(store, normalize, defaults, log, wasReplaced = replaced::get)
+            return open(store, normalize, defaults, log)
         }
 
         /**
          * Opens the store, reading what is saved. A file that can't be read
          * counts as nothing saved (the default limits, [LimitsProblem.UNREADABLE]);
-         * a value missing from a partly saved file is the default's.
-         * [wasReplaced] says the file was found damaged and replaced while reading.
+         * a value missing from a partly saved file is the default's. A file
+         * holding the reset flag reports [LimitsProblem.RESET].
+         *
+         * A failure to call the native library (it normalizes and holds the
+         * defaults) must not crash the application at launch, where the
+         * session would report it on screen: the limits are then fixed
+         * values and the problem is [LimitsProblem.UNREADABLE].
          */
         fun open(
             store: DataStore<Preferences>,
             normalize: (VolumeLimits) -> VolumeLimits = ::normalizedLimits,
             defaults: () -> VolumeLimits = ::defaultLimits,
             log: (String) -> Unit = {},
-            wasReplaced: () -> Boolean = { false },
         ): LimitsStore {
             var problem: LimitsProblem? = null
             val saved = try {
@@ -131,10 +164,16 @@ class LimitsStore private constructor(
                 problem = LimitsProblem.UNREADABLE
                 emptyPreferences()
             }
-            if (problem == null && wasReplaced()) problem = LimitsProblem.RESET
-            val d = defaults()
-            val read = VolumeLimits(saved[FLOOR] ?: d.floorDb, saved[CEILING] ?: d.ceilingDb)
-            return LimitsStore(store, normalize, normalize(read), problem)
+            if (problem == null && saved[RESET_FLAG] == true) problem = LimitsProblem.RESET
+            val initial = try {
+                val d = defaults()
+                normalize(VolumeLimits(saved[FLOOR] ?: d.floorDb, saved[CEILING] ?: d.ceilingDb))
+            } catch (e: LinkageError) {
+                log("native library unavailable, using fixed limits: $e")
+                problem = LimitsProblem.UNREADABLE
+                FALLBACK
+            }
+            return LimitsStore(store, normalize, initial, problem)
         }
     }
 }
