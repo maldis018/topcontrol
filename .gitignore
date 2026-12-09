@@ -1,2 +1,11 @@
 /target
 *.swp
+# Android app (android/): Gradle, Kotlin and IDE output. The cargo-ndk .so
+# and the generated UniFFI bindings are build outputs under app/build/.
+/android/.gradle/
+/android/.kotlin/
+/android/.idea/
+/android/build/
+/android/app/build/
+/android/local.properties
+*.iml

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Top Control</string>
+
+    <string name="phase_no_device">No DAC attached</string>
+    <string name="phase_needs_permission">Waiting for USB permission</string>
+    <string name="phase_connecting">Connecting…</string>
+    <string name="phase_connected">Connected</string>
+    <string name="phase_disconnected">Not connected</string>
+
+    <string name="firmware">Firmware %1$s</string>
+    <string name="volume_db">%1$.1f dB</string>
+    <string name="volume_db_muted">%1$.1f dB (muted)</string>
+    <string name="standby">Standby</string>
+    <string name="no_value">-</string>
+
+    <string name="connect">Connect</string>
+    <string name="volume_down">Volume down</string>
+    <string name="volume_up">Volume up</string>
+
+    <string name="note_stepped">Volume set to %1$.1f dB</string>
+    <string name="note_not_sent">Not changed: at a limit (%1$.1f dB)</string>
+    <string name="note_step_refused">Refused: %1$s</string>
+    <string name="note_step_failed">Step failed: %1$s</string>
+    <string name="note_connect_failed">Could not connect: %1$s</string>
+    <string name="note_lost">Disconnected: %1$s</string>
+    <string name="note_unplugged">DAC unplugged</string>
+    <string name="note_permission_denied">USB permission was not granted. Tap Connect to ask again.</string>
+    <string name="note_closed_when_idle">Closed while in the background</string>
+</resources>

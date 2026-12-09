@@ -1,0 +1,15 @@
+# Versions proven on the phone by the Android spikes: AGP 9.5.3 with its
+# built-in Kotlin (Kotlin Gradle plugin 2.2.10) and JNA 5.19.1 for UniFFI.
+[versions]
+agp = "9.5.3"
+kotlin = "2.2.10"
+jna = "5.19.1"
+junit = "4.13.2"
+
+[libraries]
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+junit = { module = "junit:junit", version.ref = "junit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

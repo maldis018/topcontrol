@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- TOPPING E50 II: vendor 0x152a, product 0x8750. -->
+    <usb-device vendor-id="5418" product-id="34640" />
+</resources>
