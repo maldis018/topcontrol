@@ -5,11 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.emptyPreferences
 import dev.aldis.topcontrol.session.Cancelable
 import dev.aldis.topcontrol.session.Scheduler
 import dev.aldis.topcontrol.session.SessionOwner
@@ -43,7 +38,11 @@ class TopControlApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val main = Handler(Looper.getMainLooper())
-        limitsStore = LimitsStore.open(limitsDataStore(), log = { Log.w("LimitsStore", it) })
+        limitsStore = LimitsStore.create(
+            file = filesDir.resolve("datastore/limits.preferences_pb"),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            log = { Log.w("LimitsStore", it) },
+        )
         val gate = AndroidUsbGate(this)
         session = SessionOwner(
             usb = gate,
@@ -55,12 +54,6 @@ class TopControlApp : Application() {
         )
         gate.register(session)
     }
-
-    private fun limitsDataStore(): DataStore<Preferences> = PreferenceDataStoreFactory.create(
-        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        produceFile = { filesDir.resolve("datastore/limits.preferences_pb") },
-    )
 }
 
 /** The session thread. A task that throws is logged, and the thread carries on. */

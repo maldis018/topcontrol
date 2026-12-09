@@ -4,6 +4,7 @@ import javax.inject.Inject
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
 }
 
 android {
@@ -23,6 +24,8 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    buildFeatures { buildConfig = true }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -35,6 +38,14 @@ dependencies {
     // The session's StateFlow (TopControlApp.views) and the saved volume limits.
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.datastore.preferences)
+
+    // The UI: Jetpack Compose with Material 3. Icons are the core set only.
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.icons.core)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     testImplementation(libs.junit)
 }
 

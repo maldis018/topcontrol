@@ -126,6 +126,7 @@ class SessionOwnerOperationsTest(private val op: Op) {
         run()
         assertEquals(1, link.closed)
         assertEquals(Phase.DISCONNECTED, view.phase)
+        assertEquals(Note.Lost("not connected"), view.note)
     }
 
     /** Any other failure is shown, and the session stays open for the next try. */
@@ -229,6 +230,35 @@ class SessionOwnerOperationDetailsTest {
         owner.setMuted(false)
         scheduler.drain()
         assertNotEquals(first, view.noteSeq)
+    }
+
+    /**
+     * The note count only goes up: a session that is lost, reconnected and
+     * closed when idle starts each view from scratch, and a request the
+     * screen made before still must not look unanswered afterwards.
+     */
+    @Test
+    fun noteSeqNeverDecreases() {
+        val seen = mutableListOf<Long>()
+        owner = SessionOwner(gate, factory, scheduler, { limits }, { view = it; seen += it.noteSeq })
+        val link = connected()
+        link.writeFailure = DeviceException.Refused("above the ceiling")
+        owner.setMuted(false)
+        scheduler.drain()
+        link.events.onLost("heartbeat failed")
+        scheduler.drain()
+        owner.connect()
+        scheduler.drain()
+        factory.opened.last().writeFailure = DeviceException.Refused("above the ceiling")
+        owner.setMuted(false)
+        scheduler.drain()
+        owner.setVisible(false)
+        scheduler.advance(SessionOwner.IDLE_CLOSE_MS + 1)
+        owner.setVisible(true)
+        scheduler.drain()
+        assertEquals(Phase.CONNECTED, view.phase)
+        assertEquals(seen.sorted(), seen)
+        assertTrue(seen.last() >= 4)
     }
 
     /** A new reading from the DAC isn't a new note. */

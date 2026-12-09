@@ -1,30 +1,102 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Top Control</string>
-
-    <string name="phase_no_device">No DAC attached</string>
-    <string name="phase_needs_permission">Waiting for USB permission</string>
-    <string name="phase_connecting">Connecting…</string>
-    <string name="phase_connected">Connected</string>
-    <string name="phase_disconnected">Not connected</string>
-
-    <string name="firmware">Firmware %1$s</string>
-    <string name="volume_db">%1$.1f dB</string>
-    <string name="volume_db_muted">%1$.1f dB (muted)</string>
-    <string name="standby">Standby</string>
+    <string name="back">Back</string>
     <string name="no_value">-</string>
+    <string name="unknown_option">Unknown (%1$d)</string>
 
+    <!-- Connection state -->
+    <string name="status_no_device">No DAC attached</string>
+    <string name="status_needs_permission">Waiting for USB permission</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_standby">Connected, in standby</string>
+    <string name="status_disconnected">Not connected</string>
+    <string name="plug_in_hint">Connect the DAC to the phone with a USB cable.</string>
+    <string name="device_summary">%1$s, firmware %2$s</string>
+    <string name="sample_rate">Playing at %1$s</string>
     <string name="connect">Connect</string>
+
+    <!-- Volume -->
+    <string name="volume_db">%1$.1f dB</string>
+    <string name="volume_slider">Volume</string>
     <string name="volume_down">Volume down</string>
     <string name="volume_up">Volume up</string>
+    <string name="step_down_symbol" translatable="false">-</string>
+    <string name="step_up_symbol" translatable="false">+</string>
+    <string name="floor_marker">Floor %1$.1f dB</string>
+    <string name="ceiling_marker">Ceiling %1$.1f dB</string>
+    <string name="hint_not_connected">Not connected</string>
+    <string name="hint_standby">Standby</string>
+    <string name="hint_muted">Muted</string>
+    <string name="hint_outside_limits">Outside your limits</string>
+    <string name="hint_fixed_level">DAC mode: fixed level</string>
 
-    <string name="note_stepped">Volume set to %1$.1f dB</string>
-    <string name="note_not_sent">Not changed: at a limit (%1$.1f dB)</string>
-    <string name="note_step_refused">Refused: %1$s</string>
-    <string name="note_step_failed">Step failed: %1$s</string>
+    <!-- Mute and standby -->
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+    <string name="standby">Standby</string>
+    <string name="wake">Wake</string>
+
+    <!-- Input, output, PEQ -->
+    <string name="input">Input</string>
+    <string name="input_usb">USB</string>
+    <string name="input_optical">Optical</string>
+    <string name="input_coaxial">Coaxial</string>
+    <string name="input_bluetooth">Bluetooth</string>
+    <string name="output">Output</string>
+    <string name="output_rca">RCA</string>
+    <string name="output_trs">TRS</string>
+    <string name="output_both">Both</string>
+    <string name="peq">PEQ preset</string>
+    <string name="peq_off">Off</string>
+    <string name="peq_eq1">EQ1</string>
+    <string name="peq_eq2">EQ2</string>
+    <string name="peq_eq3">EQ3</string>
+
+    <!-- Notes: what just happened -->
+    <string name="note_volume_set">Volume set to %1$.1f dB</string>
+    <string name="note_volume_unchanged">Already at %1$.1f dB</string>
+    <string name="note_held_ceiling">Held at your ceiling: %1$.1f dB</string>
+    <string name="note_held_floor">Held at your floor: %1$.1f dB</string>
+    <string name="note_held_jump">One change can raise the volume by at most %1$.0f dB. Now %2$.1f dB</string>
+    <string name="note_already_set">Already set</string>
+    <string name="note_muted">Muted</string>
+    <string name="note_unmuted">Unmuted</string>
+    <string name="note_awake">DAC awake</string>
+    <string name="note_standby">DAC in standby</string>
+    <string name="note_input">Input: %1$s</string>
+    <string name="note_output">Output: %1$s</string>
+    <string name="note_peq">PEQ preset: %1$s</string>
+    <string name="note_refused">Refused: %1$s</string>
+    <string name="note_failed">Failed: %1$s</string>
     <string name="note_connect_failed">Could not connect: %1$s</string>
     <string name="note_lost">Disconnected: %1$s</string>
     <string name="note_unplugged">DAC unplugged</string>
     <string name="note_permission_denied">USB permission was not granted. Tap Connect to ask again.</string>
     <string name="note_closed_when_idle">Closed while in the background</string>
+
+    <!-- Limits -->
+    <string name="limits_title">Volume limits</string>
+    <string name="limits_explanation">The ceiling is the loudest level this app will take the volume to, and a single change can never raise it by more than a few dB. The floor is the quietest level its buttons and slider go to; use Mute for silence.</string>
+    <string name="limits_ceiling_value">Ceiling: %1$.1f dB</string>
+    <string name="limits_floor_value">Floor: %1$.1f dB</string>
+    <string name="limits_save">Save</string>
+    <string name="limits_use_current">Use the current volume as the ceiling</string>
+    <string name="limits_reset">Reset to the defaults</string>
+    <string name="limits_saved">Saved. Floor %1$.1f dB, ceiling %2$.1f dB.</string>
+    <string name="limits_saved_adjusted">Saved as floor %1$.1f dB and ceiling %2$.1f dB, the nearest levels the DAC has.</string>
+    <string name="limits_problem_reset">Your saved volume limits were damaged and have been reset to the defaults. The default ceiling may be louder than the one you chose, so check your limits.</string>
+    <string name="limits_problem_unreadable">Your saved volume limits could not be read, so the defaults are in use. The default ceiling may be louder than the one you chose, so check your limits.</string>
+    <string name="limits_problem_check">Check limits</string>
+    <string name="limits_problem_dismiss">Dismiss</string>
+    <string name="limits_save_failed">Could not save the limits.</string>
+
+    <!-- About -->
+    <string name="about_title">About</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_unofficial">An unofficial app for TOPPING DACs, tested with the E50 II. It is not made or endorsed by TOPPING.</string>
+    <string name="about_license">Top Control is free software, dual-licensed under MIT or Apache-2.0, at your option.</string>
+    <string name="about_libraries">It uses AndroidX, Jetpack Compose and JNA, under the Apache License 2.0.</string>
+    <string name="about_repository">Source code on GitHub</string>
 </resources>

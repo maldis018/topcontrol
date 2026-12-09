@@ -19,8 +19,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * one with a new `Device`.
  *
  * Threading: the public methods may be called from any thread and only post
- * to [scheduler]. Every state change, `connect` and every volume step run on
- * that one thread, never the main thread. [publish] is called on it too.
+ * to [scheduler]. Every state change, `connect` and every DAC write (volume
+ * steps, volume levels and settings) run on that one thread, never the main
+ * thread. [publish] is called on it too.
  *
  * Callbacks from a link carry the link's generation. Anything from a link
  * that isn't the current one (late events from an old `Device`, or the
@@ -288,9 +289,14 @@ class SessionOwner(
 
     private var noteCount = 0L
 
-    /** Publishes [next], numbering its note when it isn't the one already shown. */
+    /**
+     * Publishes [next]. A note that isn't the one already shown gets the next
+     * number; otherwise the shown number carries over, so [SessionView.noteSeq]
+     * never decreases, whatever view [next] was built from (a reconnect starts
+     * from a fresh one).
+     */
     private fun show(next: SessionView) {
-        val numbered = if (next.note !== view.note) next.copy(noteSeq = ++noteCount) else next
+        val numbered = next.copy(noteSeq = if (next.note !== view.note) ++noteCount else view.noteSeq)
         view = numbered
         publish(numbered)
     }

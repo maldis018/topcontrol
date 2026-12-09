@@ -9,7 +9,9 @@ import androidx.datastore.preferences.core.emptyPreferences
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -107,8 +109,61 @@ class LimitsStoreTest {
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = error("not used")
         }
         val logs = mutableListOf<String>()
-        assertEquals(DEFAULTS, open(broken, logs::add).limits.value)
+        val limits = open(broken, logs::add)
+        assertEquals(DEFAULTS, limits.limits.value)
+        assertEquals(LimitsProblem.UNREADABLE, limits.problem.value)
         assertTrue(logs.single().contains("disk"))
+    }
+
+    /** Opens the file in a store of its own and closes it again, as a process start and end would. */
+    private fun <T> withStore(file: java.io.File, log: (String) -> Unit = {}, use: (LimitsStore) -> T): T {
+        val own = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            return use(LimitsStore.create(file, own, ::fakeNormalize, { DEFAULTS }, log))
+        } finally {
+            runBlocking { own.coroutineContext[Job]!!.cancelAndJoin() }
+        }
+    }
+
+    /** A damaged file is replaced by the defaults, logged, and the user is told to check the limits. */
+    @Test
+    fun damagedFileIsResetAndReported() {
+        val file = dir.root.resolve("damaged.preferences_pb")
+        file.writeBytes(ByteArray(64) { 0xFF.toByte() })
+        val logs = mutableListOf<String>()
+        withStore(file, logs::add) { limits ->
+            assertEquals(DEFAULTS, limits.limits.value)
+            assertEquals(LimitsProblem.RESET, limits.problem.value)
+            // The replaced file takes new limits again.
+            runBlocking { limits.set(VolumeLimits(-50.0, -30.0)) }
+        }
+        assertTrue(logs.single().contains("damaged"))
+        assertEquals(VolumeLimits(-50.0, -30.0), withStore(file) { it.limits.value })
+    }
+
+    /** A good file, or none, is no problem. */
+    @Test
+    fun nothingToReportWhenTheFileIsFine() {
+        val file = dir.root.resolve("fine.preferences_pb")
+        assertEquals(null, withStore(file) { it.problem.value })
+        withStore(file) { runBlocking { it.set(VolumeLimits(-50.0, -30.0)) } }
+        assertEquals(null, withStore(file) { it.problem.value })
+    }
+
+    /** Saving limits settles a problem, and so does the user dismissing it. */
+    @Test
+    fun savingOrAcknowledgingClearsTheProblem() {
+        val broken = object : DataStore<Preferences> {
+            override val data: Flow<Preferences> = flow { throw IOException("disk") }
+
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = emptyPreferences()
+        }
+        val saved = open(broken)
+        runBlocking { saved.set(VolumeLimits(-50.0, -30.0)) }
+        assertEquals(null, saved.problem.value)
+        val dismissed = open(broken)
+        dismissed.acknowledge()
+        assertEquals(null, dismissed.problem.value)
     }
 
     /** A save that fails throws, and the limits in force stay what they were. */
