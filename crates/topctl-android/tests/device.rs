@@ -299,9 +299,14 @@ fn a_raise_past_the_jump_limit_is_cut_to_6_db() {
     let out = d.volume_step(40, lim(-99.0, 0.0)).unwrap();
     assert_eq!(out.limited, Some(VolumeLimit::Jump));
     assert_eq!(out.volume_db, -28.0);
+    // Above the ceiling and more than 6 dB up: the jump cut is reported,
+    // since that is what held this write.
+    let out = d.set_volume_db(-5.0, lim(-99.0, -10.0)).unwrap();
+    assert_eq!(out.limited, Some(VolumeLimit::Jump));
+    assert_eq!(out.volume_db, -22.0);
     assert_eq!(
         dac.writes_to(id::VOLUME),
-        [raw(-34.0) as i32, raw(-28.0) as i32]
+        [raw(-34.0) as i32, raw(-28.0) as i32, raw(-22.0) as i32]
     );
 }
 
@@ -314,16 +319,62 @@ fn nothing_goes_above_the_ceiling() {
         (out.sent, out.limited, out.volume_db),
         (false, Some(VolumeLimit::Ceiling), -20.0)
     );
+    // At the ceiling, an absolute target above it stays and says why.
     let out = d.set_volume_db(-5.0, l).unwrap();
-    assert!(!out.sent);
+    assert_eq!(
+        (out.sent, out.limited, out.volume_db),
+        (false, Some(VolumeLimit::Ceiling), -20.0)
+    );
     assert!(dac.writes_to(id::VOLUME).is_empty());
-    // From below, an absolute target above the ceiling stops at it.
-    d.set_volume_db(-24.0, l).unwrap();
+    let out = d.set_volume_db(-24.0, l).unwrap();
+    assert_eq!((out.sent, out.limited), (true, None));
+    // From below, it stops at the ceiling and says so.
     let out = d.set_volume_db(-5.0, l).unwrap();
-    assert_eq!(out.volume_db, -20.0);
+    assert_eq!(
+        (out.sent, out.limited, out.volume_db),
+        (true, Some(VolumeLimit::Ceiling), -20.0)
+    );
+    // Not a request: nothing planned, no limit to report.
+    let out = d.set_volume_db(f64::INFINITY, l).unwrap();
+    assert_eq!((out.sent, out.limited), (false, None));
     assert_eq!(
         dac.writes_to(id::VOLUME),
         [raw(-24.0) as i32, raw(-20.0) as i32]
+    );
+}
+
+#[test]
+fn an_absolute_target_below_the_floor_stops_at_it() {
+    let (dac, d, _events) = connected(-50.0, false);
+    let l = lim(-60.0, -20.0);
+    let out = d.set_volume_db(-80.0, l).unwrap();
+    assert_eq!(
+        (out.sent, out.limited, out.volume_db),
+        (true, Some(VolumeLimit::Floor), -60.0)
+    );
+    let out = d.set_volume_db(-80.0, l).unwrap();
+    assert_eq!(
+        (out.sent, out.limited, out.volume_db),
+        (false, Some(VolumeLimit::Floor), -60.0)
+    );
+    assert_eq!(dac.writes_to(id::VOLUME), [raw(-60.0) as i32]);
+}
+
+/// The cut is judged on the limits the planner acts on: a NaN ceiling is
+/// the default -20 dB, and one above 0 dB is held to 0 dB.
+#[test]
+fn a_cut_is_judged_on_the_limits_the_planner_uses() {
+    let (_dac, d, _events) = connected(-24.0, false);
+    let out = d.set_volume_db(-10.0, lim(-60.0, f64::NAN)).unwrap();
+    assert_eq!(
+        (out.sent, out.limited, out.volume_db),
+        (true, Some(VolumeLimit::Ceiling), -20.0)
+    );
+    let (_dac, d, _events) = connected(-2.0, false);
+    let out = d.set_volume_db(5.0, lim(-60.0, 10.0)).unwrap();
+    assert_eq!(
+        (out.sent, out.limited, out.volume_db),
+        (true, Some(VolumeLimit::Ceiling), 0.0)
     );
 }
 

@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use topctl_device::guard;
 use topctl_device::transport::{ReportFeeder, callback_transport};
-use topctl_device::volume::{self, Plan};
+use topctl_device::volume::{self, Limit, Limits, Plan};
 use topctl_device::{Incoming, Session, SessionConfig, SessionError};
 use topctl_proto::command::Setting;
 use topctl_proto::frame::FRAME_LEN;
@@ -165,18 +165,20 @@ impl Device {
         limits: VolumeLimits,
     ) -> Result<VolumeOutcome, DeviceError> {
         self.core
-            .volume(|cur| volume::step(cur, steps, limits.into()))
+            .volume(|cur| volume::step(cur, steps, limits.into()), None)
     }
 
     /// Go to `db`, held within `limits` and at most `maxJumpDb` up in one
-    /// write.
+    /// write. `limited` says which limit held the request: the jump limit
+    /// if it cut the write, else the ceiling or floor `db` was beyond.
     pub fn set_volume_db(
         &self,
         db: f64,
         limits: VolumeLimits,
     ) -> Result<VolumeOutcome, DeviceError> {
+        let cut = absolute_cut(db, limits.into());
         self.core
-            .volume(|cur| volume::absolute(cur, db, limits.into()))
+            .volume(|cur| volume::absolute(cur, db, limits.into()), cut)
     }
 
     /// Lower the volume by at least `db` (which must be positive), keeping
@@ -377,8 +379,14 @@ impl Core {
     }
 
     /// Plan a volume write on a fresh snapshot and send it through the
-    /// guard with that same snapshot.
-    fn volume(&self, plan: impl FnOnce(Volume) -> Plan) -> Result<VolumeOutcome, DeviceError> {
+    /// guard with that same snapshot. `cut` is a limit the request was
+    /// already held by before planning; a limit the planner reports (a jump
+    /// cut) wins over it.
+    fn volume(
+        &self,
+        plan: impl FnOnce(Volume) -> Plan,
+        cut: Option<Limit>,
+    ) -> Result<VolumeOutcome, DeviceError> {
         self.with_session(|s, t| {
             let cur = s.get_settings(t)?;
             let (raw, limited) = match plan(cur.volume) {
@@ -386,10 +394,10 @@ impl Core {
                     return Ok(VolumeOutcome {
                         volume_db: cur.volume.db(),
                         sent: false,
-                        limited: limited.map(Into::into),
+                        limited: limited.or(cut).map(Into::into),
                     });
                 }
-                Plan::Write { raw, limited } => (raw, limited),
+                Plan::Write { raw, limited } => (raw, limited.or(cut)),
             };
             let out = guard::write(s, &cur, Setting::Volume, i32::from(raw), t)?;
             Ok(VolumeOutcome {
@@ -561,6 +569,32 @@ impl Core {
                 .unwrap_or("unknown");
             warn!("the device listener threw ({why}); dropped {what}");
         }
+    }
+}
+
+/// Which limit `volume::absolute` clamps a request for `db` to, if any. The
+/// planner clamps the target into floor..=ceiling before planning and
+/// reports no limit for that, so the cut is worked out here, on the limits
+/// as the planner sees them. That is `Limits::sane`, which is private, so
+/// it is mirrored: NaN becomes the default, both are held to -99..=0 dB,
+/// and a floor above the ceiling drops to it. (Not `Limits::normalized`,
+/// which also snaps and spaces the limits, so it would disagree with the
+/// planner near them.) Non-finite requests aren't planned at all.
+fn absolute_cut(db: f64, limits: Limits) -> Option<Limit> {
+    const EPS: f64 = 1e-9;
+    if !db.is_finite() {
+        return None;
+    }
+    let defaults = Limits::default();
+    let hold = |v: f64, d: f64| if v.is_nan() { d } else { v.clamp(-99.0, 0.0) };
+    let ceiling = hold(limits.ceiling_db, defaults.ceiling_db);
+    let floor = hold(limits.floor_db, defaults.floor_db).min(ceiling);
+    if db > ceiling + EPS {
+        Some(Limit::Ceiling)
+    } else if db < floor - EPS {
+        Some(Limit::Floor)
+    } else {
+        None
     }
 }
 
