@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="fixture">
+        <activity android:name=".MainActivity" android:exported="true" />
+        <receiver android:name=".Commands">
+            <intent-filter>
+                <action android:name="dev.aldis.topcontrol.CMD" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the activity itself is allowed, not an alias that takes its name. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="fixture">
+        <activity android:name=".Hidden" android:exported="false" />
+        <activity-alias android:name=".MainActivity" android:targetActivity=".Hidden" android:exported="true" />
+    </application>
+</manifest>
