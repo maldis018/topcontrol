@@ -152,12 +152,18 @@ class SessionOwner(
         open(target)
     }
 
+    /**
+     * Opens and connects a link. Errors are caught as well as exceptions:
+     * the first open loads the native library, and an UnsatisfiedLinkError
+     * there must still end in a closed link and a shown reason, not a
+     * screen stuck on Connecting.
+     */
     private fun open(target: DacTarget) {
         val gen = ++generation
         show(SessionView(Phase.CONNECTING))
         val opened = try {
             links.open(target, eventsFor(gen))
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             show(SessionView(Phase.DISCONNECTED, note = Note.ConnectFailed(describe(e))))
             return
         }
@@ -166,7 +172,7 @@ class SessionOwner(
         liveGeneration = gen
         val state = try {
             opened.connect()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             end(Note.ConnectFailed(describe(e)))
             return
         }
@@ -206,5 +212,5 @@ class SessionOwner(
         publish(next)
     }
 
-    private fun describe(e: Exception): String = e.message ?: e.javaClass.simpleName
+    private fun describe(e: Throwable): String = e.message ?: e.javaClass.simpleName
 }

@@ -60,7 +60,9 @@ private class SessionThread : Scheduler {
     private fun guarded(task: () -> Unit) = Runnable {
         try {
             task()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Logged rather than left in the executor's future, where
+            // nothing would ever look at it.
             Log.e("SessionThread", "session task failed", e)
         }
     }

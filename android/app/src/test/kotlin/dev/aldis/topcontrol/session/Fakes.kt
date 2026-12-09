@@ -113,6 +113,7 @@ class FakeLink(val target: DacTarget, val events: LinkEvents) : DacLink {
     var connectResult: () -> DeviceState = { state(-30.0) }
     var stepResult: (Int) -> VolumeOutcome = { steps -> VolumeOutcome(volumeDb = -30.0 + steps * 0.5, sent = true, limited = null) }
     val steps = mutableListOf<Int>()
+    val limitsSeen = mutableListOf<VolumeLimits>()
     var closed = 0
         private set
 
@@ -120,6 +121,7 @@ class FakeLink(val target: DacTarget, val events: LinkEvents) : DacLink {
 
     override fun volumeStep(steps: Int, limits: VolumeLimits): VolumeOutcome {
         this.steps += steps
+        limitsSeen += limits
         return stepResult(steps)
     }
 
@@ -131,7 +133,7 @@ class FakeLink(val target: DacTarget, val events: LinkEvents) : DacLink {
 /** Opens [FakeLink]s; [setUp] runs on each before the owner sees it. */
 class FakeFactory : LinkFactory {
     val opened = mutableListOf<FakeLink>()
-    var failOpen: Exception? = null
+    var failOpen: Throwable? = null
     var setUp: (FakeLink) -> Unit = {}
 
     override fun open(target: DacTarget, events: LinkEvents): DacLink {

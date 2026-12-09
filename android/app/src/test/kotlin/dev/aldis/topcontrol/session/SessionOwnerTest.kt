@@ -15,13 +15,14 @@ class SessionOwnerTest {
     private lateinit var factory: FakeFactory
     private lateinit var owner: SessionOwner
     private var view = SessionView()
+    private var limits = VolumeLimits(-60.0, -20.0)
 
     @Before
     fun setUp() {
         scheduler = FakeScheduler()
         gate = FakeGate()
         factory = FakeFactory()
-        owner = SessionOwner(gate, factory, scheduler, { VolumeLimits(-60.0, -20.0) }) { view = it }
+        owner = SessionOwner(gate, factory, scheduler, { limits }) { view = it }
     }
 
     /** Attaches the DAC with permission, shows the app, and returns the connected link. */
@@ -174,6 +175,28 @@ class SessionOwnerTest {
         scheduler.drain()
         assertEquals(Phase.DISCONNECTED, view.phase)
         assertEquals(Note.ConnectFailed("claimInterface failed"), view.note)
+    }
+
+    /** An Error from opening (the native library failing to load) still ends in a shown reason, not Connecting. */
+    @Test
+    fun errorWhileOpeningIsShown() {
+        factory.failOpen = UnsatisfiedLinkError("libtopctl_android.so not found")
+        gate.attach(dac)
+        owner.setVisible(true)
+        scheduler.drain()
+        assertEquals(Phase.DISCONNECTED, view.phase)
+        assertEquals(Note.ConnectFailed("libtopctl_android.so not found"), view.note)
+    }
+
+    /** An Error from connect closes the link like any other connect failure. */
+    @Test
+    fun errorWhileConnectingClosesTheLink() {
+        factory.setUp = { it.connectResult = { throw ExceptionInInitializerError("uniffi init") } }
+        gate.attach(dac)
+        owner.setVisible(true)
+        scheduler.drain()
+        assertEquals(1, factory.opened.single().closed)
+        assertEquals(Phase.DISCONNECTED, view.phase)
     }
 
     /** Once hidden, the session closes after IDLE_CLOSE_MS, not before. */
@@ -335,6 +358,18 @@ class SessionOwnerTest {
         assertEquals(listOf(-1), link.steps)
         assertEquals(-30.5, view.device!!.volumeDb, 0.0)
         assertTrue(view.note is Note.Stepped)
+    }
+
+    /** Each step hands Rust the limits current at that step, read from the supplier every time. */
+    @Test
+    fun stepPassesTheCurrentLimits() {
+        val link = connected()
+        owner.volumeStep(+1)
+        scheduler.drain()
+        limits = VolumeLimits(-70.0, -35.0)
+        owner.volumeStep(+1)
+        scheduler.drain()
+        assertEquals(listOf(VolumeLimits(-60.0, -20.0), VolumeLimits(-70.0, -35.0)), link.limitsSeen)
     }
 
     /** A step with no session sends nothing and says so. */
