@@ -1,7 +1,6 @@
 package dev.aldis.topcontrol.keys
 
 import android.view.KeyEvent
-import dev.aldis.topcontrol.session.Phase
 
 /** The session's volume writes, as the keys and the volume bar use them. */
 interface VolumeWrites {
@@ -20,6 +19,13 @@ interface VolumeWrites {
  * - In the background, the media session's remote volume provider does
  *   ([onAdjustVolume] for presses, [onSetVolumeTo] for bar drags).
  *
+ * The keys are the DAC's only while [keysOnDac] says so: the DAC attached
+ * and permitted, with media playing to it (from Android 13; before that,
+ * attached alone). Otherwise they're the phone's: nothing is consumed in
+ * front, and a press that still reaches the remote provider (the session
+ * not yet dropped after a route change) goes to media volume through
+ * [elsewhere] instead of the DAC.
+ *
  * Every press is [STEPS_PER_PRESS] guarded scale steps through the session,
  * so the floor, the ceiling and the jump guard apply. Nothing here computes
  * a value for the DAC: steps are counts, and a bar position becomes a dB
@@ -28,7 +34,8 @@ interface VolumeWrites {
 class VolumeKeys(
     private val writes: VolumeWrites,
     private val remote: RemoteVolume,
-    private val phase: () -> Phase,
+    private val keysOnDac: () -> Boolean,
+    private val elsewhere: (direction: Int) -> Unit,
 ) {
     companion object {
         /**
@@ -42,9 +49,8 @@ class VolumeKeys(
     /**
      * A key event while the app is in front. Volume up and down go to the
      * DAC and are consumed (down and up alike), so the system volume panel
-     * doesn't move media volume as well. With no DAC attached and
-     * permitted, nothing is consumed: the keys keep working on the phone's
-     * own volume.
+     * doesn't move media volume as well. Otherwise nothing is consumed:
+     * the keys keep working on the phone's own volume.
      */
     fun onKey(keyCode: Int, action: Int): Boolean {
         val direction = when (keyCode) {
@@ -52,7 +58,7 @@ class VolumeKeys(
             KeyEvent.KEYCODE_VOLUME_DOWN -> -1
             else -> return false
         }
-        if (!phase().dacReady()) return false
+        if (!keysOnDac()) return false
         // A held key repeats ACTION_DOWN; the session coalesces repeats.
         if (action == KeyEvent.ACTION_DOWN) writes.volumeStep(direction * STEPS_PER_PRESS)
         return true
@@ -65,11 +71,13 @@ class VolumeKeys(
      * sessions before they get here.
      */
     fun onAdjustVolume(direction: Int) {
-        if (direction == 1 || direction == -1) writes.volumeStep(direction * STEPS_PER_PRESS)
+        if (direction != 1 && direction != -1) return
+        if (keysOnDac()) writes.volumeStep(direction * STEPS_PER_PRESS) else elsewhere(direction)
     }
 
     /** A drag of the system volume bar to [position]. The session sends only the newest target. */
     fun onSetVolumeTo(position: Int) {
+        if (!keysOnDac()) return
         remote.dragTo(position)?.let(writes::setVolumeDb)
     }
 }

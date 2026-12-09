@@ -16,6 +16,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import dev.aldis.topcontrol.MainActivity
 import dev.aldis.topcontrol.R
 import dev.aldis.topcontrol.TopControlApp
@@ -32,6 +37,10 @@ import dev.aldis.topcontrol.TopControlApp
  * Quick Settings or on the lock screen. Not exported, no intent filter:
  * only the app's [KeysController] starts and stops it, and it takes no
  * commands. It holds no HID session; the session opens on a press.
+ *
+ * The service runs while the DAC is attached and permitted, but its media
+ * session is active only while media plays to the DAC ([SessionGate]); with
+ * media on Bluetooth earbuds, say, the keys are the phone's.
  */
 class KeyService : Service() {
     companion object {
@@ -45,6 +54,8 @@ class KeyService : Service() {
     private lateinit var session: MediaSession
     private lateinit var audio: AudioManager
     private lateinit var reasserter: Reasserter
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var watching = false
     private var token = 0L
 
     private val playback = object : AudioManager.AudioPlaybackCallback() {
@@ -107,9 +118,10 @@ class KeyService : Service() {
             stopSelf()
             return
         }
-        session.isActive = true
         audio.registerAudioPlaybackCallback(playback, main)
-        reasserter.reassert()
+        watching = true
+        val gate = SessionGate({ session.isActive = it }, reasserter::reassert)
+        scope.launch { controller.keysOnDac.collect(gate::onRoute) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -144,8 +156,9 @@ class KeyService : Service() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         reasserter.stop()
-        if (session.isActive) audio.unregisterAudioPlaybackCallback(playback)
+        if (watching) audio.unregisterAudioPlaybackCallback(playback)
         controller.onServiceStopped(bar, token)
         session.isActive = false
         session.release()

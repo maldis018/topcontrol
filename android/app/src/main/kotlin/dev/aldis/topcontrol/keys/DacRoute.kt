@@ -29,4 +29,14 @@ object DacRoute {
         val only = usb.singleOrNull() ?: return null
         return only.takeIf { it.id in mediaIds() }
     }
+
+    /**
+     * Whether the volume keys go to the DAC: it's attached and permitted
+     * ([dacReady]) and, from Android 13, media plays to it ([pick]). A
+     * Bluetooth device being connected, or being the communication device,
+     * doesn't matter; only where media plays does. Before Android 13 the
+     * route can't be told, so the attached DAC alone decides.
+     */
+    fun keysOnDac(sdk: Int, dacReady: Boolean, outputs: List<AudioOutput>, mediaIds: () -> List<Int>): Boolean =
+        dacReady && (sdk < MIN_SDK || pick(sdk, dacReady, outputs, mediaIds) != null)
 }

@@ -2,7 +2,6 @@ package dev.aldis.topcontrol.keys
 
 import android.view.KeyEvent
 import dev.aldis.topcontrol.ffi.VolumeLimits
-import dev.aldis.topcontrol.session.Phase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,8 +24,8 @@ class FakeWrites : VolumeWrites {
 class VolumeKeysTest {
     private val writes = FakeWrites()
     private val remote = RemoteVolume(FakeBar())
-    private var phase = Phase.CONNECTED
-    private val keys = VolumeKeys(writes, remote) { phase }
+    private var onDac = true
+    private val keys = VolumeKeys(writes, remote, { onDac }) { writes.calls += "media $it" }
 
     @Before
     fun setUp() {
@@ -51,21 +50,30 @@ class VolumeKeysTest {
         assertEquals(3, writes.calls.size)
     }
 
-    /** With the session closed when idle, a press still goes to the DAC (the session reopens for it). */
+
+    /** With media not playing to the DAC (or no DAC, or no permission), the keys in front are left to the phone. */
     @Test
-    fun closedSessionStillTakesTheKeys() {
-        phase = Phase.DISCONNECTED
-        assertEquals(true to true, press(KeyEvent.KEYCODE_VOLUME_UP))
-        assertEquals(listOf("step 1"), writes.calls)
+    fun offTheDacTheKeysAreNotTaken() {
+        onDac = false
+        assertEquals(false to false, press(KeyEvent.KEYCODE_VOLUME_UP))
+        assertTrue(writes.calls.isEmpty())
     }
 
-    /** With no DAC, or no permission for it, the keys are left to the phone's own volume. */
+    /** A background press that reaches the session after media moved elsewhere goes to media volume, not the DAC. */
     @Test
-    fun withoutADacTheKeysAreNotTaken() {
-        for (p in listOf(Phase.NO_DEVICE, Phase.NEEDS_PERMISSION)) {
-            phase = p
-            assertEquals(false to false, press(KeyEvent.KEYCODE_VOLUME_UP))
-        }
+    fun backgroundPressOffTheDacGoesToMediaVolume() {
+        onDac = false
+        keys.onAdjustVolume(-1)
+        keys.onAdjustVolume(0)
+        keys.onAdjustVolume(1)
+        assertEquals(listOf("media -1", "media 1"), writes.calls)
+    }
+
+    /** A bar drag after media moved elsewhere doesn't move the DAC. */
+    @Test
+    fun dragOffTheDacDoesNothing() {
+        onDac = false
+        keys.onSetVolumeTo(70)
         assertTrue(writes.calls.isEmpty())
     }
 

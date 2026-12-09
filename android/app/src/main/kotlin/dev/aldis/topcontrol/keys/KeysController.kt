@@ -13,6 +13,8 @@ import android.hardware.usb.UsbManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
+import android.media.MediaRouter
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -30,6 +32,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -40,6 +44,11 @@ import kotlinx.coroutines.launch
  *
  * It follows the app's visibility through ActivityLifecycleCallbacks, so
  * the activity only has to forward its key events ([onKeyEvent]).
+ *
+ * Where media plays is re-checked on every audio change it hears of:
+ * output devices added or removed, the system audio route changing
+ * (MediaRouter), any app's playback changing, media volume changing, and
+ * the DAC's phase. A key press checks again before it goes to the DAC.
  */
 class KeysController(private val app: TopControlApp) : Application.ActivityLifecycleCallbacks {
     companion object {
@@ -63,6 +72,8 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     private val backgroundOn = MutableStateFlow(false)
     private var startedActivities = 0
     private var shownActivity: Activity? = null
+    private val routeOnDac = MutableStateFlow(false)
+    private val media = AndroidMediaVolume(audio, ::dacReady)
 
     private val writes = object : VolumeWrites {
         override fun volumeStep(steps: Int) = app.session.volumeStep(steps)
@@ -71,7 +82,10 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     }
 
     /** Key presses and bar drags, foreground and background. */
-    val keys = VolumeKeys(writes, remote) { app.views.value.phase }
+    val keys = VolumeKeys(writes, remote, ::recheckRoute, ::adjustMedia)
+
+    /** Whether the volume keys go to the DAC: the keys service's session is active only then. */
+    val keysOnDac: StateFlow<Boolean> = routeOnDac.asStateFlow()
 
     /** Where the media-volume hold stands, for the notice and the help text. */
     val mediaVolume: StateFlow<HoldStatus> = holdStatus.asStateFlow()
@@ -87,7 +101,7 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
         override fun floorDb(): Double = app.limitsStore.limits.value.floorDb
     }
 
-    private val hold = MediaVolumeHold(AndroidMediaVolume(audio, ::dacReady), dacVolume, MainScheduler(main)) { status ->
+    private val hold = MediaVolumeHold(media, dacVolume, MainScheduler(main)) { status ->
         holdStatus.value = status
         // Told as it happens; the help text keeps the full message.
         if (status.gaveUp()) Toast.makeText(app, R.string.keys_hold_toast, Toast.LENGTH_LONG).show()
@@ -102,8 +116,9 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
         app.registerActivityLifecycleCallbacks(this)
         scope.launch { app.limitsStore.limits.collect(remote::onLimits) }
         scope.launch { app.views.collect(wiring::onView) }
+        scope.launch { app.views.map { it.phase }.distinctUntilChanged().collect { recheckRoute() } }
         watchAudio()
-        hold.onAudioChanged()
+        onAudioChanged()
     }
 
     /** From the activity's onKeyDown and onKeyUp: true when the key went to the DAC. */
@@ -136,18 +151,52 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
 
     private fun dacReady(): Boolean = e50()?.let(usb::hasPermission) ?: false
 
+    /** Re-checks where media plays; true when the keys go to the DAC. */
+    private fun recheckRoute(): Boolean {
+        val now = media.keysOnDac()
+        routeOnDac.value = now
+        return now
+    }
+
+    private fun onAudioChanged() {
+        recheckRoute()
+        hold.onAudioChanged()
+    }
+
+    /** A press for media volume (media plays elsewhere): what Android does with the key when no session takes it. */
+    private fun adjustMedia(direction: Int) {
+        val adjust = if (direction > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, adjust, AudioManager.FLAG_SHOW_UI)
+    }
+
     @SuppressLint("InlinedApi") // RECEIVER_NOT_EXPORTED is ignored before Android 13, as it should be here.
     private fun watchAudio() {
         audio.registerAudioDeviceCallback(
             object : AudioDeviceCallback() {
-                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = hold.onAudioChanged()
+                override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = onAudioChanged()
 
-                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = hold.onAudioChanged()
+                override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = onAudioChanged()
+            },
+            main,
+        )
+        // The system audio route (Bluetooth, wired, USB) changing, with no
+        // device added or removed. Called on the main thread.
+        app.getSystemService(MediaRouter::class.java).addCallback(
+            MediaRouter.ROUTE_TYPE_LIVE_AUDIO,
+            object : MediaRouter.SimpleCallback() {
+                override fun onRouteSelected(router: MediaRouter, type: Int, info: MediaRouter.RouteInfo) = onAudioChanged()
+
+                override fun onRouteChanged(router: MediaRouter, info: MediaRouter.RouteInfo) = onAudioChanged()
+            },
+        )
+        audio.registerAudioPlaybackCallback(
+            object : AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) = onAudioChanged()
             },
             main,
         )
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) = hold.onAudioChanged()
+            override fun onReceive(c: Context, intent: Intent) = onAudioChanged()
         }
         // Sent by the system only; not exported, so no other app can send it here.
         app.registerReceiver(receiver, IntentFilter(VOLUME_CHANGED), null, main, Context.RECEIVER_NOT_EXPORTED)

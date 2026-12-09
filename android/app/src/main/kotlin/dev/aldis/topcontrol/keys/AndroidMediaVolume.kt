@@ -17,12 +17,17 @@ class AndroidMediaVolume(
         private val MEDIA = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
     }
 
-    @SuppressLint("NewApi") // DacRoute.pick only asks for the media devices on Android 13 and later.
-    private fun dacOutput(): AudioOutput? = DacRoute.pick(
-        Build.VERSION.SDK_INT,
-        ready(),
-        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { AudioOutput(it.id, it.type) },
-    ) { audio.getAudioDevicesForAttributes(MEDIA).map { it.id } }
+    private fun outputs(): List<AudioOutput> =
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { AudioOutput(it.id, it.type) }
+
+    // DacRoute only asks for the media devices on Android 13 and later.
+    @SuppressLint("NewApi")
+    private fun mediaIds(): List<Int> = audio.getAudioDevicesForAttributes(MEDIA).map { it.id }
+
+    private fun dacOutput(): AudioOutput? = DacRoute.pick(Build.VERSION.SDK_INT, ready(), outputs(), ::mediaIds)
+
+    /** Whether the volume keys go to the DAC now ([DacRoute.keysOnDac]). */
+    fun keysOnDac(): Boolean = DacRoute.keysOnDac(Build.VERSION.SDK_INT, ready(), outputs(), ::mediaIds)
 
     override fun dacReady(): Boolean = ready()
 

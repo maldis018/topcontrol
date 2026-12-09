@@ -4,10 +4,10 @@
     <string name="keys_channel_name">Volume keys</string>
     <string name="keys_channel_description">Shown while the volume keys control the DAC.</string>
     <string name="keys_notification_title">Volume keys control the DAC</string>
-    <string name="keys_notification_text">While the DAC is plugged in, the phone\'s volume keys change its volume.</string>
+    <string name="keys_notification_text">While media plays through the DAC, the phone\'s volume keys change its volume.</string>
 
     <string name="keys_help_title">Volume keys</string>
-    <string name="keys_help_body">While the DAC is plugged in, the phone\'s volume keys change the DAC\'s volume, one step of its scale per press, within your floor and ceiling. They work with the app open, in the background and with the screen off. The system volume bar shows the DAC\'s volume and can be dragged.</string>
+    <string name="keys_help_body">While media plays through the DAC, the phone\'s volume keys change the DAC\'s volume, one step of its scale per press, within your floor and ceiling. They work with the app open, in the background and with the screen off. The system volume bar shows the DAC\'s volume and can be dragged. When media plays somewhere else, such as Bluetooth earbuds, the keys change the phone\'s volume as usual. Before Android 13 the app can\'t tell where media plays, so the keys go to the DAC whenever it\'s plugged in.</string>
     <string name="keys_status_background_on">Background volume keys are on.</string>
     <string name="keys_status_background_off">Background volume keys are off. They start when the app is open with the DAC plugged in and allowed.</string>
     <string name="keys_help_gaps_title">Known gaps</string>
