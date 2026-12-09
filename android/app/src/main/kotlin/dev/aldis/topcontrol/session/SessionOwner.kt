@@ -206,8 +206,10 @@ class SessionOwner(
      * it was), opening a session on demand. For the media-volume hold,
      * which must lower the DAC before it raises Android's media volume.
      * [done] runs on the session thread with the volume before and the
-     * confirmed outcome, or null when nothing was lowered (the reason is
-     * shown as a note).
+     * write's outcome, or null when no write was made: no DAC or
+     * permission, a failed open, a refusal or a failure (the reason is
+     * shown as a note). An outcome can still say nothing was sent
+     * (`sent` false); the caller checks it.
      */
     fun lowerVolumeBy(db: Double, done: (Lowered?) -> Unit) = scheduler.execute {
         var lowered: Lowered? = null

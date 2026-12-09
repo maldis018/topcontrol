@@ -528,10 +528,7 @@ class SessionOwnerTest {
     fun failedOpenDropsTheQueuedPresses() {
         gate.attach(dac)
         var attempts = 0
-        factory.whileOpening = {
-            attempts++
-            owner.volumeStep(-1)
-        }
+        factory.whileOpening = { if (attempts++ == 0) owner.volumeStep(-1) }
         factory.failOpen = java.io.IOException("claimInterface failed")
         owner.volumeStep(-1)
         scheduler.drain()
@@ -628,6 +625,28 @@ class SessionOwnerTest {
         assertEquals(listOf(6.0), factory.opened.single().lowered)
         assertEquals(-40.0, result!!.beforeDb, 0.0)
         assertEquals(-36.0, result!!.outcome.volumeDb, 0.0)
+    }
+
+    /** The hold's lowering counts as activity: while hidden, it restarts the idle close. */
+    @Test
+    fun lowerRestartsTheIdleClose() {
+        val link = connected()
+        owner.setVisible(false)
+        scheduler.advance(20_000)
+        owner.lowerVolumeBy(6.0) {}
+        scheduler.advance(SessionOwner.IDLE_CLOSE_MS - 1)
+        assertEquals(0, link.closed)
+        scheduler.advance(1)
+        assertEquals(1, link.closed)
+    }
+
+    /** The lowered volume reaches the view, so the bar follows it. */
+    @Test
+    fun lowerShowsTheNewVolume() {
+        connected()
+        owner.lowerVolumeBy(6.0) {}
+        scheduler.drain()
+        assertEquals(-36.0, view.device!!.volumeDb, 0.0)
     }
 
     /** A refused lowering reports null, so the hold doesn't raise media volume. */
