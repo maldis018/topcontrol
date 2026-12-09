@@ -1,0 +1,210 @@
+package dev.aldis.topcontrol.session
+
+import dev.aldis.topcontrol.ffi.DeviceException
+import dev.aldis.topcontrol.ffi.DeviceState
+import dev.aldis.topcontrol.ffi.VolumeLimits
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Owns the one HID session with the DAC, separately from any activity.
+ *
+ * Opens a session while the app is visible and closes it [IDLE_CLOSE_MS]
+ * after it stops being visible. A detach, a lost link or a failed open
+ * leaves no link behind, so the next attach or visible start opens a new
+ * one with a new `Device`.
+ *
+ * Threading: the public methods may be called from any thread and only post
+ * to [scheduler]. Every state change, `connect` and every volume step run on
+ * that one thread, never the main thread. [publish] is called on it too.
+ *
+ * Callbacks from a link carry the link's generation. Anything from a link
+ * that isn't the current one (late events from an old `Device`, or the
+ * Disconnected event our own close produces) is ignored.
+ */
+class SessionOwner(
+    private val usb: UsbGate,
+    private val links: LinkFactory,
+    private val scheduler: Scheduler,
+    private val limits: () -> VolumeLimits,
+    private val publish: (SessionView) -> Unit,
+) {
+    companion object {
+        /** How long the session stays open after the app stops being visible. Phase B changes this. */
+        const val IDLE_CLOSE_MS = 5_000L
+    }
+
+    // Session-thread state.
+    private var visible = false
+    private var link: DacLink? = null
+    private var linkTarget: DacTarget? = null
+    private var generation = 0L
+    private var liveGeneration = -1L
+    private var idleClose: Cancelable? = null
+    private var askedPermissionFor: DacTarget? = null
+    private var view = SessionView()
+
+    // Set on the caller's thread, so presses made while a step is queued or
+    // running are dropped instead of piling up behind it.
+    private val stepPending = AtomicBoolean(false)
+
+    /** From the activity's onStart (true) and onStop (false). */
+    fun setVisible(isVisible: Boolean) = scheduler.execute {
+        visible = isVisible
+        idleClose?.cancel()
+        idleClose = null
+        if (isVisible) {
+            ensure(askPermission = true)
+        } else if (link != null) {
+            idleClose = scheduler.schedule(IDLE_CLOSE_MS) {
+                idleClose = null
+                end(Note.ClosedWhenIdle)
+            }
+        }
+    }
+
+    /**
+     * An attach the user saw: the activity was started or re-delivered with
+     * `USB_DEVICE_ATTACHED`, or the user tapped Connect. May ask for permission.
+     */
+    fun connect() = scheduler.execute {
+        askedPermissionFor = null
+        ensure(askPermission = true)
+    }
+
+    /**
+     * The runtime attach broadcast. It never asks for permission: when the
+     * app lacks it, the system is already showing its own "open with" dialog,
+     * which comes back through [connect].
+     */
+    fun onAttached() = scheduler.execute { ensure(askPermission = false) }
+
+    /** The detach broadcast, with the device path it names. */
+    fun onDetached(name: String?) = scheduler.execute {
+        if (link != null && linkTarget?.name == name) {
+            end(Note.Lost("detached"))
+        } else if (link == null) {
+            show(view.copy(phase = idlePhase()))
+        }
+    }
+
+    /**
+     * The permission dialog was answered. The broadcast's own result isn't
+     * trusted (before Android 13 other apps can send it): permission is
+     * checked again through UsbManager.
+     */
+    fun onPermissionResult() = scheduler.execute {
+        if (!visible || link != null) return@execute
+        val target = usb.find()
+        when {
+            target == null -> show(SessionView(Phase.NO_DEVICE))
+            usb.hasPermission(target) -> open(target)
+            else -> show(SessionView(Phase.NEEDS_PERMISSION, note = Note.PermissionDenied))
+        }
+    }
+
+    /** One guarded volume step. Ignored while another step is queued or running. */
+    fun volumeStep(steps: Int) {
+        if (!stepPending.compareAndSet(false, true)) return
+        scheduler.execute {
+            try {
+                step(steps)
+            } finally {
+                stepPending.set(false)
+            }
+        }
+    }
+
+    private fun step(steps: Int) {
+        val l = link
+        if (l == null) {
+            show(view.copy(note = Note.StepFailed("not connected")))
+            return
+        }
+        try {
+            val outcome = l.volumeStep(steps, limits())
+            show(view.copy(device = view.device?.copy(volumeDb = outcome.volumeDb), note = Note.Stepped(outcome)))
+        } catch (e: DeviceException.Refused) {
+            show(view.copy(note = Note.StepRefused(e.reason)))
+        } catch (e: DeviceException.NotConnected) {
+            end(Note.Lost("not connected"))
+        } catch (e: DeviceException.Disconnected) {
+            end(Note.Lost(e.reason))
+        } catch (e: Exception) {
+            show(view.copy(note = Note.StepFailed(describe(e))))
+        }
+    }
+
+    private fun ensure(askPermission: Boolean) {
+        if (!visible || link != null) return
+        val target = usb.find()
+        if (target == null) {
+            show(SessionView(Phase.NO_DEVICE))
+            return
+        }
+        if (!usb.hasPermission(target)) {
+            if (askPermission && askedPermissionFor != target) {
+                askedPermissionFor = target
+                usb.requestPermission(target)
+            }
+            show(view.copy(phase = Phase.NEEDS_PERMISSION, device = null))
+            return
+        }
+        open(target)
+    }
+
+    private fun open(target: DacTarget) {
+        val gen = ++generation
+        show(SessionView(Phase.CONNECTING))
+        val opened = try {
+            links.open(target, eventsFor(gen))
+        } catch (e: Exception) {
+            show(SessionView(Phase.DISCONNECTED, note = Note.ConnectFailed(describe(e))))
+            return
+        }
+        link = opened
+        linkTarget = target
+        liveGeneration = gen
+        val state = try {
+            opened.connect()
+        } catch (e: Exception) {
+            end(Note.ConnectFailed(describe(e)))
+            return
+        }
+        show(SessionView(Phase.CONNECTED, device = state))
+    }
+
+    /** Closes the current link, if any, and shows why. */
+    private fun end(note: Note) {
+        val l = link
+        link = null
+        linkTarget = null
+        liveGeneration = -1L
+        idleClose?.cancel()
+        idleClose = null
+        l?.close()
+        show(SessionView(idlePhase(), note = note))
+    }
+
+    /** The phase to show when no link is open. */
+    private fun idlePhase(): Phase {
+        val target = usb.find() ?: return Phase.NO_DEVICE
+        return if (usb.hasPermission(target)) Phase.DISCONNECTED else Phase.NEEDS_PERMISSION
+    }
+
+    private fun eventsFor(gen: Long) = object : LinkEvents {
+        override fun onChanged(state: DeviceState) = scheduler.execute {
+            if (gen == liveGeneration) show(view.copy(device = state))
+        }
+
+        override fun onLost(reason: String) = scheduler.execute {
+            if (gen == liveGeneration) end(Note.Lost(reason))
+        }
+    }
+
+    private fun show(next: SessionView) {
+        view = next
+        publish(next)
+    }
+
+    private fun describe(e: Exception): String = e.message ?: e.javaClass.simpleName
+}
