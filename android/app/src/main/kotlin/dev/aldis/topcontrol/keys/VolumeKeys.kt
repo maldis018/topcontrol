@@ -15,7 +15,7 @@ interface VolumeWrites {
 /**
  * Routes the phone's volume keys and the system volume bar to the DAC.
  *
- * - In the foreground, the activity's `dispatchKeyEvent` hands volume key
+ * - In the foreground, the activity's `onKeyDown` and `onKeyUp` hand volume key
  *   events here ([onKey]).
  * - In the background, the media session's remote volume provider does
  *   ([onAdjustVolume] for presses, [onSetVolumeTo] for bar drags).

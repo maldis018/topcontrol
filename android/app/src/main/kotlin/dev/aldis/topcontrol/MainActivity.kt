@@ -39,8 +39,13 @@ class MainActivity : ComponentActivity() {
         onAttachIntent(intent)
     }
 
-    /** Volume up and down go to the DAC while one is attached (KeysController decides). */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = app.keys.onKeyEvent(event) || super.dispatchKeyEvent(event)
+    // Volume up and down go to the DAC while one is attached (KeysController
+    // decides). onKeyDown and onKeyUp rather than dispatchKeyEvent, which
+    // ComponentActivity restricts to androidx; the window's own volume
+    // handling only runs when these return false.
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = app.keys.onKeyEvent(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = app.keys.onKeyEvent(event) || super.onKeyUp(keyCode, event)
 
     override fun onStart() {
         super.onStart()

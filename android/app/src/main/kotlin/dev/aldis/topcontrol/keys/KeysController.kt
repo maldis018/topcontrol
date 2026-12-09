@@ -104,7 +104,7 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
         hold.onAudioChanged()
     }
 
-    /** From the activity's dispatchKeyEvent: true when the key went to the DAC. */
+    /** From the activity's onKeyDown and onKeyUp: true when the key went to the DAC. */
     fun onKeyEvent(event: KeyEvent): Boolean = keys.onKey(event.keyCode, event.action)
 
     /** A [KeyService] instance is in the foreground with its media session's [bar]. */
