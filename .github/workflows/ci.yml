@@ -155,9 +155,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # topctl-proto and topctl-device must keep building for Android, where the
-  # app owns USB and feeds transport::callback. Both are pure Rust, so a
-  # check needs only the target, not the NDK.
+  # topctl-proto, topctl-device and the UniFFI bindings (topctl-android)
+  # must keep building for Android, where the app owns USB and feeds
+  # transport::callback. All are pure Rust, so a check needs only the
+  # target, not the NDK.
   android-check:
     name: android (check)
     runs-on: ubuntu-latest
@@ -169,6 +170,6 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: check
-        run: cargo check --locked --target aarch64-linux-android -p topctl-proto -p topctl-device
+        run: cargo check --locked --target aarch64-linux-android -p topctl-proto -p topctl-device -p topctl-android
       - name: clippy
-        run: cargo clippy --locked --target aarch64-linux-android -p topctl-proto -p topctl-device -- -D warnings
+        run: cargo clippy --locked --target aarch64-linux-android -p topctl-proto -p topctl-device -p topctl-android -- -D warnings
