@@ -18,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,12 +36,10 @@ import androidx.compose.ui.unit.sp
 import dev.aldis.topcontrol.R
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.session.SessionView
-import kotlinx.coroutines.delay
 
 private const val MIN_DB = MIN_VOLUME_DB.toFloat()
 private const val MAX_DB = MAX_VOLUME_DB.toFloat()
 private val ThumbSize = 24.dp
-private const val PENDING_TIMEOUT_MS = 3_000L
 
 /**
  * The volume: a large readout, a slider over the DAC's whole range with the
@@ -62,16 +59,6 @@ fun VolumeCard(
 ) {
     var dragging by remember { mutableStateOf<Double?>(null) }
     var pending by remember { mutableStateOf<PendingVolume?>(null) }
-    // The count of answers in [shownVolume] assumes each request gets its own
-    // note. If the session ever answers several requests with one, the
-    // request would stay on screen in place of the DAC's level, so it also
-    // times out.
-    LaunchedEffect(pending) {
-        if (pending != null) {
-            delay(PENDING_TIMEOUT_MS)
-            pending = null
-        }
-    }
     val readout = volumeReadout(view, limits, dragging ?: shownVolume(pending, view.noteSeq))
     val warning = LocalStatusColors.current.warning
     val numberColor = if (readout.outside) warning else MaterialTheme.colorScheme.onSurface
@@ -96,7 +83,7 @@ fun VolumeCard(
                 onValueChange = { dragging = snapToScale(it.toDouble()) },
                 onValueChangeFinished = {
                     dragging?.let {
-                        pending = requestVolume(pending, it, view.noteSeq)
+                        pending = requestVolume(it, view.noteSeq)
                         onSetVolume(it)
                     }
                     dragging = null

@@ -155,33 +155,25 @@ class PendingVolumeTest {
     /** Until the session reports an outcome, the requested level stays on screen. */
     @Test
     fun theRequestShowsUntilAnOutcomeArrives() {
-        val pending = requestVolume(null, -25.0, noteSeq = 4)
+        val pending = requestVolume(-25.0, noteSeq = 4)
         assertEquals(-25.0, shownVolume(pending, noteSeq = 4)!!, 0.0)
     }
 
     /** Once a new note arrives (even a refusal) the DAC's own level shows again. */
     @Test
     fun aNewNoteEndsTheRequest() {
-        assertNull(shownVolume(requestVolume(null, -25.0, noteSeq = 4), noteSeq = 5))
+        assertNull(shownVolume(requestVolume(-25.0, noteSeq = 4), noteSeq = 5))
     }
 
-    /** A second release before the first answer keeps the latest level on screen through the first answer. */
+    /**
+     * Two releases before any answer: the session sends only the newest,
+     * so one note answers both, and the DAC's level shows after it.
+     */
     @Test
-    fun theLatestRequestStaysUntilEveryRequestIsAnswered() {
-        val first = requestVolume(null, -25.0, noteSeq = 4)
-        val second = requestVolume(first, -22.0, noteSeq = 4)
+    fun oneNoteAnswersRequestsTheSessionMerged() {
+        val second = requestVolume(-22.0, noteSeq = 4)
         assertEquals(-22.0, shownVolume(second, noteSeq = 4)!!, 0.0)
-        assertEquals(-22.0, shownVolume(second, noteSeq = 5)!!, 0.0)
-        assertNull(shownVolume(second, noteSeq = 6))
-    }
-
-    /** A request made after the earlier ones were answered starts afresh. */
-    @Test
-    fun anAnsweredRequestIsNotCarriedOver() {
-        val old = requestVolume(null, -25.0, noteSeq = 4)
-        val next = requestVolume(old, -22.0, noteSeq = 5)
-        assertEquals(-22.0, shownVolume(next, noteSeq = 5)!!, 0.0)
-        assertNull(shownVolume(next, noteSeq = 6))
+        assertNull(shownVolume(second, noteSeq = 5))
     }
 
     @Test

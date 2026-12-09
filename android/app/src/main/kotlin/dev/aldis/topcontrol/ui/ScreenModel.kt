@@ -93,28 +93,26 @@ fun volumeReadout(view: SessionView, limits: VolumeLimits, shownDb: Double?): Vo
 }
 
 /**
- * Volume requests made from the slider that the session hasn't answered.
- * Every request ends in exactly one new note, and [noteSeq][SessionView.noteSeq]
- * goes up by one per note, so [requests] requests made from [baseSeq] on are
- * all answered once the count has moved [requests] past [baseSeq]. [db] is
- * the latest one.
+ * The slider's latest request, [db], made when the newest note was number
+ * [releaseSeq]. It is open until any newer note arrives. The session sends
+ * only the newest setVolumeDb target (a request replaced before it ran
+ * gets no note of its own), but the newest one always ends in a note: its
+ * outcome, a refusal, a failure, or "not connected".
  */
-data class PendingVolume(val db: Double, val baseSeq: Long, val requests: Int) {
-    fun isOpen(noteSeq: Long): Boolean = noteSeq - baseSeq < requests
+data class PendingVolume(val db: Double, val releaseSeq: Long) {
+    fun isOpen(noteSeq: Long): Boolean = noteSeq == releaseSeq
 }
 
-/** The pending requests after the user releases the slider at [db]. */
-fun requestVolume(previous: PendingVolume?, db: Double, noteSeq: Long): PendingVolume {
-    val open = previous?.takeIf { it.isOpen(noteSeq) }
-    return PendingVolume(db, open?.baseSeq ?: noteSeq, (open?.requests ?: 0) + 1)
-}
+/** The pending request after the user releases the slider at [db]. */
+fun requestVolume(db: Double, noteSeq: Long) = PendingVolume(db, noteSeq)
 
 /**
- * The level the slider and readout show: the latest request until every
- * request has been answered, then the DAC's own level. This keeps the thumb
- * where the user left it instead of jumping back while writes are in
- * flight (including a second release before the first answer), and never
- * leaves it there after a refusal or a reconnect.
+ * The level the slider and readout show: the latest request until the
+ * next note, then the DAC's own level. This keeps the thumb where the user
+ * left it instead of jumping back while the write is in flight, and never
+ * leaves it there after a refusal or a reconnect. With a second release
+ * before the first answer, the first answer may show briefly before the
+ * second.
  */
 fun shownVolume(pending: PendingVolume?, noteSeq: Long): Double? =
     pending?.takeIf { it.isOpen(noteSeq) }?.db
