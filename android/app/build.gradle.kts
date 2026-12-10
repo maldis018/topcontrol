@@ -47,9 +47,14 @@ aboutLibraries {
         // LGPL-2.1-or-later as the SPDX list has them; BSD-3-Clause is explained below).
         configPath = file("../licenses/aboutlibraries")
     }
+    library {
+        // A library whose POM names no license fails the build (strictMode alone only
+        // judges the licenses a library names).
+        requireLicense = true
+    }
     license {
-        // A library under any other license (or none) fails the build until someone
-        // has looked at it and added the license here.
+        // A library under any other license fails the build until someone has looked
+        // at it and added the license here.
         strictMode = StrictMode.FAIL
         allowedLicenses.addAll("Apache-2.0", "LGPL-2.1-or-later")
         // Allowed for one library only, because licenses/aboutlibraries/licenses/BSD-3-Clause.json
@@ -304,7 +309,7 @@ androidComponents {
 val cargoAboutVersion = "0.9.3"
 val rustAndroidTarget = "aarch64-linux-android"
 
-/** cargo-about's license list for the crates in libtopctl_android.so. */
+/** cargo-about's license list for the crates in topctl-android's dependency graph (a superset of what the linker keeps in libtopctl_android.so, such as uniffi's bindgen-only crates). */
 abstract class RustLicensesTask : CargoTask() {
     @get:Input
     abstract val aboutVersion: Property<String>
@@ -338,7 +343,8 @@ abstract class RustLicensesTask : CargoTask() {
         // to be downloaded first. `--offline` below keeps it from fetching anything.
         cargo("fetch", "--locked")
         cargo(
-            "about", "generate", "--locked", "--offline", "--target", target.get(),
+            // --fail: a crate whose license can't be read or found is an error, not a warning.
+            "about", "generate", "--fail", "--locked", "--offline", "--target", target.get(),
             "-m", "crates/topctl-android/Cargo.toml",
             "-c", config.get().asFile.path,
             "-o", out.resolve("licenses-rust.txt").path,
@@ -347,7 +353,7 @@ abstract class RustLicensesTask : CargoTask() {
     }
 }
 
-/** The crates cargo says libtopctl_android.so is built from: the list the license list is checked against. */
+/** The crates in topctl-android's dependency graph (cargo tree), without Top Control's own: the list the license list is checked against. */
 abstract class RustCrateListTask : CargoTask() {
     @get:Input
     abstract val target: Property<String>
@@ -358,7 +364,9 @@ abstract class RustCrateListTask : CargoTask() {
             "tree", "-p", "topctl-android", "-e", "normal", "--target", target.get(),
             "--locked", "--prefix", "none", "--format", "{p}",
         ) ?: throw GradleException("cargo tree failed")
-        val crates = text.lines().filter { it.isNotBlank() }.map { line ->
+        // Top Control's own crates (printed with their path) are left out: the list
+        // gets Top Control's own LICENSE files instead.
+        val crates = text.lines().filter { it.isNotBlank() && !it.contains(" (/") }.map { line ->
             val (name, version) = line.trim().split(" ")
             "$name ${version.removePrefix("v")}"
         }.toSortedSet()
@@ -406,7 +414,7 @@ abstract class ProjectLicensesTask : DefaultTask() {
 val licensesDir = layout.buildDirectory.dir("generated/licenses")
 
 val rustLicenses = tasks.register<RustLicensesTask>("rustLicenses") {
-    description = "License texts of the Rust crates in libtopctl_android.so (cargo-about)."
+    description = "License texts of the Rust crates in topctl-android's dependency graph (cargo-about)."
     workDir.set(repoRoot)
     cargo.set(hostCargo)
     cargoHome.set(hostCargoHome)
@@ -425,7 +433,7 @@ val projectLicenses = tasks.register<ProjectLicensesTask>("projectLicenses") {
 }
 
 val rustCrateList = tasks.register<RustCrateListTask>("rustCrateList") {
-    description = "The Rust crates libtopctl_android.so is built from (cargo tree)."
+    description = "The Rust crates in topctl-android's dependency graph (cargo tree)."
     workDir.set(repoRoot)
     cargo.set(hostCargo)
     cargoHome.set(hostCargoHome)

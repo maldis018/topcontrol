@@ -60,13 +60,27 @@ class LicensesCoverageTest {
         }
     }
 
-    /** A license text from a template (SPDX's <<var;...>> placeholders) means the real copyright holder is missing. */
+    /**
+     * A license text from a template means the real copyright holder is missing: SPDX's `<<var;...>>`
+     * placeholders, or a generic text such as "Copyright (c) <year> <copyright holders>".
+     */
     @Test
     fun noLicenseTextIsAnUnfilledTemplate() {
+        val placeholders = listOf("<<", "<year>", "<copyright holders>", "<owner>", "[yyyy] [name of copyright owner]")
         for (component in rust + android) {
             for (text in component.texts) {
-                assertTrue("${component.id}: ${text.name} has template placeholders", !text.text.contains("<<"))
+                // The Apache appendix shows how to fill in the notice; that one line is the license's own.
+                val body = text.text.replace("Copyright [yyyy] [name of copyright owner]", "")
+                for (placeholder in placeholders) {
+                    assertTrue("${component.id}: ${text.name} has the placeholder $placeholder", !body.contains(placeholder))
+                }
             }
         }
+    }
+
+    /** Top Control's own crates aren't listed as third-party crates, whatever generic text they would get. */
+    @Test
+    fun topControlsOwnCratesAreNotListed() {
+        assertEquals(emptyList<String>(), rust.map { it.id }.filter { it.startsWith("topctl-") })
     }
 }
