@@ -1,8 +1,26 @@
 use std::process::Command;
 
+use embed_manifest::manifest::AssemblyIdentity;
+use embed_manifest::{embed_manifest, empty_manifest};
+
 fn main() {
     slint_build::compile("ui/app.slint").expect("compile ui/app.slint");
     git_sha();
+    // Windows: a manifest with only the Common Controls 6 dependency, which
+    // TaskDialog needs for the jump-limit alert's own button labels
+    // (alert.rs). Everything else stays as it was without a manifest
+    // (winit still sets DPI awareness at run time).
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        let manifest =
+            empty_manifest()
+                .name("dev.aldis.topcontrol")
+                .dependency(AssemblyIdentity::new(
+                    "Microsoft.Windows.Common-Controls",
+                    [6, 0, 0, 0],
+                    0x6595_b641_44cc_f1df,
+                ));
+        embed_manifest(manifest).expect("embed the Windows manifest");
+    }
 }
 
 /// Sets `TOPCONTROL_GIT_SHA` to the commit being built, in the 7-character

@@ -20,6 +20,8 @@ pub const APP_NAME: &str = "Top Control";
 /// Desktop entry and icon name (reverse-DNS, `dev.aldis` namespace).
 pub const APP_ID: &str = "dev.aldis.topcontrol";
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod alert;
 mod autostart;
 mod config;
 mod devbuild;

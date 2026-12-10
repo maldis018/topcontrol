@@ -96,9 +96,13 @@ pub fn show_settings() {
     });
 }
 
-/// Ask before turning the jump limit off (the Settings switch).
+/// Ask before turning the jump limit off (the Settings switch): the system's
+/// alert on macOS and Windows, the app's own dialog on Linux.
 pub fn show_jump_off() {
     with(|w| {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        crate::alert::ask_jump_off(&w.settings, &w.jump_off);
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         if let Err(e) = w.jump_off.show() {
             warn!("show jump-limit dialog: {e}");
         }

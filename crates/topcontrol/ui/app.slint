@@ -1175,14 +1175,18 @@ export component SceneDialog inherits Window {
     }
 }
 
-// Asked before the jump limit is turned off. Cancel is the default: Enter
-// and Escape cancel, and closing the window counts as Cancel (Rust).
+// Asked before the jump limit is turned off, on Linux. macOS and Windows
+// show the system's own alert instead (alert.rs), with the heading and body
+// read from here so the wording lives in one place. Cancel is the default:
+// Enter and Escape cancel, and closing the window counts as Cancel (Rust).
 export component JumpOffDialog inherits Window {
     title: "Turn off the jump limit";
     icon: @image-url("../../../assets/icon.svg");
-    preferred-width: 420px;
-    min-width: 320px;
+    // A fixed size, like a system message box.
+    width: 440px;
     background: Palette.background;
+    out property <string> heading: "Turn off the volume jump limit?";
+    out property <string> body: "Volume changes will no longer be capped. One change, such as dragging the slider to the top, can go straight to your ceiling. Sudden loud jumps can hurt your hearing and your equipment.";
     callback confirm();
     callback cancel();
     forward-focus: keys;
@@ -1196,18 +1200,38 @@ export component JumpOffDialog inherits Window {
             reject
         }
         VerticalLayout {
-            padding: 16px;
-            spacing: 10px;
-            Text {
-                text: "Turn off the volume jump limit?";
-                font-size: 15px;
-                font-weight: 600;
-                color: Palette.foreground;
-            }
-            Text {
-                text: "Volume changes will no longer be capped. One change, such as dragging the slider to the top, can go straight to your ceiling. Sudden loud jumps can hurt your hearing and your equipment.";
-                wrap: word-wrap;
-                color: Palette.foreground;
+            padding: 18px;
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 14px;
+                // Warning triangle with the exclamation mark cut out.
+                VerticalLayout {
+                    alignment: start;
+                    Path {
+                        width: 36px;
+                        height: 36px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        fill: Colors.warning;
+                        fill-rule: evenodd;
+                        commands: "M12 2 L23 21 L1 21 Z M11 9 L13 9 L13 15 L11 15 Z M11 17 L13 17 L13 19 L11 19 Z";
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.heading;
+                        font-size: 15px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        color: Palette.foreground;
+                    }
+                    Text {
+                        text: root.body;
+                        wrap: word-wrap;
+                        color: Palette.foreground;
+                    }
+                }
             }
             HorizontalLayout {
                 alignment: end;

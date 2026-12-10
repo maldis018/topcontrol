@@ -96,7 +96,7 @@ fn main() {
             640.0,
             false,
         ),
-        ("jump-off", "jump-off-dialog-dark.png", 420.0, 190.0, true),
+        ("jump-off", "jump-off-dialog-dark.png", 440.0, 170.0, true),
     ];
     for (which, name, lw, lh, dark) in shots {
         let (w, h) = ((lw * scale) as u32, (lh * scale) as u32);

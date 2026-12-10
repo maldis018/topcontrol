@@ -56,6 +56,12 @@ i-slint-core = "=1.19.1"
 tray-icon = { version = "0.28", default-features = false }
 # Renders the tray icon SVGs at run time, as on Linux.
 resvg = { version = "0.49", default-features = false }
+# The system's own alert for turning the jump limit off (alert.rs): NSAlert
+# on macOS, TaskDialog on Windows. TaskDialog is what lets the buttons say
+# "Cancel" and "Turn off"; it needs Common Controls 6 (see build.rs).
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
+# The window handle rfd attaches the alert to.
+slint = { version = "1.19", features = ["raw-window-handle-06"] }
 
 [target.'cfg(windows)'.dependencies]
 # Start at login (autostart.rs): the HKCU Run value. Microsoft's safe
@@ -71,6 +77,9 @@ signal-hook = "0.3"
 
 [build-dependencies]
 slint-build = "1.19"
+# Windows only (build.rs checks the target): embeds the manifest that asks
+# for Common Controls 6. Pure Rust, so cross-builds need no resource compiler.
+embed-manifest = "1.5"
 
 # The workspace forbids unsafe code, but the code Slint generates carries
 # `#[allow(unsafe_code)]`, which `forbid` rejects. `deny` still keeps unsafe

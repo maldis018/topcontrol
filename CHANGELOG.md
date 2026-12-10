@@ -19,7 +19,7 @@ Known limitations: while the music app is on screen the volume keys change media
 
 ### Desktop app
 
-- The 6 dB volume jump limit is now a setting (Settings, Volume safety): any number from 1 to 30 dB, or off after a confirmation dialog. On at 6 dB by default and for existing settings files; the ceiling still applies when it's off. The CLI keeps its fixed 6 dB limit.
+- The 6 dB volume jump limit is now a setting (Settings, Volume safety): any number from 1 to 30 dB, or off after a confirmation (the system alert on macOS and Windows). On at 6 dB by default and for existing settings files; the ceiling still applies when it's off. The CLI keeps its fixed 6 dB limit.
 
 ### Fixed
 
