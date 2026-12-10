@@ -112,13 +112,14 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
 
     private val switch = ServiceSwitch(start = ::startService, stop = ::stopService)
 
-    // The app's visibility, for the session (its idle close), the keys
-    // service and the keys' route. One count for all, since activity
-    // instances can overlap.
+    // The app's visibility, for the session (its idle close) and the keys
+    // service. One count for both: activity instances overlap (on the
+    // OnePlus 15 a new MainActivity resumed at 18:51:33.850 and the old
+    // one's onStop came at 18:51:34.143, which used to tell the session
+    // the app was hidden while it was on screen).
     private val visibility = VisibleCount { visible ->
         app.session.setVisible(visible)
         wiring.onVisible(visible)
-        keysRoute.onVisible(visible)
     }
     private val wiring = KeysWiring(remote, switch, hold) { why ->
         Toast.makeText(app, app.getString(R.string.keys_released, why), Toast.LENGTH_LONG).show()
