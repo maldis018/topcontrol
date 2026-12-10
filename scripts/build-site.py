@@ -29,6 +29,7 @@ import html
 import json
 import logging
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -45,8 +46,13 @@ REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
 # `owner/name` on GitHub, used for the API's link context and blob links.
 REPO: Final[str] = "maldis018/topcontrol"
 
-# Where relative links to repository files point.
+# Where relative links to repository files point: the file's page for
+# links, its raw bytes for images.
 BLOB_BASE: Final[str] = f"https://github.com/{REPO}/blob/main/"
+RAW_BASE: Final[str] = f"https://github.com/{REPO}/raw/main/"
+
+# The only output directory inside the repository the script may wipe.
+DEFAULT_OUT: Final[Path] = REPO_ROOT / "_site"
 
 # GitHub's Markdown rendering endpoint.
 MARKDOWN_API: Final[str] = "https://api.github.com/markdown"
@@ -57,8 +63,9 @@ API_TIMEOUT_SECONDS: Final[float] = 30.0
 # Placeholder in site/index.template.html replaced by the rendered README.
 CONTENT_MARKER: Final[str] = "<!-- README -->"
 
-# Relative paths (from the repo root) copied into the output unchanged.
-# The key is the source, the value is the path inside the output dir.
+# Files copied into the output unchanged, as pairs of (source relative to
+# the repo root, path inside the output dir). Keep in sync with the
+# inputs listed in the header of .github/workflows/pages.yml.
 STATIC_FILES: Final[tuple[tuple[str, str], ...]] = (
     ("site/privacy.html", "privacy.html"),
     ("site/style.css", "style.css"),
@@ -152,21 +159,30 @@ def slugify(heading_html: str) -> str:
 def add_heading_ids(fragment: str) -> str:
     """Give every heading a GitHub-style id, numbering duplicates.
 
+    A suffix is added until the id is unique, so a heading whose own text
+    ends in a number can't collide with a numbered duplicate.
+
     Args:
         fragment: Rendered HTML from the Markdown API.
 
     Returns:
         The HTML with an id on each h1 to h6.
+
+    Examples:
+        >>> add_heading_ids("<h2>Usage</h2><h2>Usage</h2><h2>Usage 1</h2>")
+        '<h2 id="usage">Usage</h2><h2 id="usage-1">Usage</h2><h2 id="usage-1-1">Usage 1</h2>'
     """
-    seen: dict[str, int] = {}
+    issued: set[str] = set()
 
     def replace(match: re.Match[str]) -> str:
         """Build one heading tag with its id."""
         level, inner = match.group(1), match.group(3)
-        base = slugify(inner)
-        count = seen.get(base, 0)
-        seen[base] = count + 1
-        slug = base if count == 0 else f"{base}-{count}"
+        base = slug = slugify(inner)
+        suffix = 0
+        while slug in issued:
+            suffix += 1
+            slug = f"{base}-{suffix}"
+        issued.add(slug)
         return f'<h{level} id="{slug}">{inner}</h{level}>'
 
     return HEADING_RE.sub(replace, fragment)
@@ -175,23 +191,35 @@ def add_heading_ids(fragment: str) -> str:
 def rewrite_links(fragment: str) -> str:
     """Point relative links at github.com unless the file is served here.
 
+    Paths are normalized first (so ./docs/images/x.png counts as served).
     Files under SERVED_DIR are copied into the site, so links to them stay
-    relative. Everything else (CHANGELOG.md, docs/*.md, source files)
-    becomes a link to the file on the main branch.
+    relative. Other links (CHANGELOG.md, docs/*.md, source files) point at
+    the file's page on the main branch, and other images at its raw bytes.
 
     Args:
         fragment: Rendered HTML.
 
     Returns:
         The HTML with relative links rewritten.
+
+    Examples:
+        >>> rewrite_links('<img src="./docs/images/a.png">')
+        '<img src="docs/images/a.png">'
+        >>> rewrite_links('<a href="CHANGELOG.md">c</a>')  # doctest: +ELLIPSIS
+        '<a href="https://github.com/.../blob/main/CHANGELOG.md">c</a>'
+        >>> rewrite_links('<img src="assets/icon.svg">')  # doctest: +ELLIPSIS
+        '<img src="https://github.com/.../raw/main/assets/icon.svg">'
+        >>> rewrite_links('<a href="#install">i</a> <a href="https://x.org">x</a>')
+        '<a href="#install">i</a> <a href="https://x.org">x</a>'
     """
 
     def replace(match: re.Match[str]) -> str:
         """Rewrite one attribute value."""
-        attr, target = match.group(1), match.group(2)
+        attr, target = match.group(1), posixpath.normpath(match.group(2))
         if target.startswith(f"{SERVED_DIR}/"):
-            return match.group(0)
-        return f'{attr}="{BLOB_BASE}{target}"'
+            return f'{attr}="{target}"'
+        base = RAW_BASE if attr == "src" else BLOB_BASE
+        return f'{attr}="{base}{target}"'
 
     return LINK_ATTR_RE.sub(replace, fragment)
 
@@ -275,8 +303,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--out",
         type=Path,
-        default=REPO_ROOT / "_site",
-        help="output directory, wiped first (default: <repo>/_site)",
+        default=DEFAULT_OUT,
+        help=(
+            "output directory, wiped first; must be outside the repository "
+            "or <repo>/_site (default: <repo>/_site)"
+        ),
     )
     parser.add_argument(
         "-v", "--verbose", action="store_true", help="log debug output"
@@ -292,8 +323,12 @@ def main() -> None:
         format="%(levelname)s: %(message)s",
     )
     out_dir: Path = args.out.resolve()
-    # Refuse paths that would wipe the repository or something above it.
-    if out_dir == REPO_ROOT or out_dir in REPO_ROOT.parents:
+    # The output dir is wiped, so refuse anything that holds the repository
+    # or sits inside it, except the default (ignored) _site.
+    overlaps_repo = out_dir.is_relative_to(REPO_ROOT) or REPO_ROOT.is_relative_to(
+        out_dir
+    )
+    if overlaps_repo and out_dir != DEFAULT_OUT:
         logger.error("refusing to use %s as the output directory", out_dir)
         sys.exit(EXIT_BAD_INPUT)
     try:

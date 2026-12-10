@@ -1,26 +1,32 @@
 name: Website
 
 # Builds the GitHub Pages site (topcontrol.aldis.dev) from README.md and
-# site/ with scripts/build-site.py, and deploys it. Runs only in the public
+# site/ with scripts/build-site.py. Pull requests only build it (and run the
+# script's doctests); pushes to main also deploy it. Runs only in the public
 # repository; the custom domain is set in the repository's Pages settings.
+#
+# The paths below are the site's inputs. Keep them in sync with the files
+# scripts/build-site.py reads (README.md, STATIC_FILES and SERVED_DIR).
 on:
   push:
     branches: [main]
-    paths:
+    paths: &site-inputs
       - README.md
       - site/**
       - docs/images/**
       - assets/icon.svg
       - scripts/build-site.py
       - .github/workflows/pages.yml
+  pull_request:
+    paths: *site-inputs
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: pages-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -28,17 +34,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
+      - name: Run the build script's doctests
+        run: python3 -m doctest scripts/build-site.py
       - name: Build the site
         run: python3 scripts/build-site.py --out _site
         env:
           GITHUB_TOKEN: ${{ github.token }}
-      - uses: actions/upload-pages-artifact@v3
+      - if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       pages: write
