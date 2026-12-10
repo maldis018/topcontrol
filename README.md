@@ -103,7 +103,7 @@ It isn't on Google Play. To install it:
 2. Open it on the phone and allow your browser or file manager to install unknown apps when Android asks.
 3. Plug in the E50 II and allow Top Control to access it.
 
-The APK is signed with the project's release key (SHA-256 `72:FA:E2:3C:BC:D7:92:D6:C5:7D:07:69:46:07:6D:90:70:F6:0D:EA:32:15:06:6D:E5:2B:3D:15:C9:9E:A0:F2`; `apksigner verify --print-certs` shows it), plus a post-quantum APK Signature Scheme v3.2 hybrid signature that Android 17 and later check. See [docs/android-release.md](docs/android-release.md). The first release-signed APK won't install over a debug build you built yourself or got from CI, since those are signed with a different key: uninstall the debug build once first (that resets the app's saved volume limits).
+The APK is signed with the project's release key, plus a post-quantum APK Signature Scheme v3.2 hybrid signature that Android 17 and later check; the keys' fingerprints are in [docs/android-release.md](docs/android-release.md) (`apksigner verify --print-certs` shows the release key's). Each release raises the app's versionCode, so a newer release installs over an older one. The first release-signed APK won't install over a debug build you built yourself or got from CI, since those are signed with a different key: uninstall the debug build once first (that resets the app's saved volume limits).
 
 Known gaps (also in the app's help, Volume keys on the About screen):
 
