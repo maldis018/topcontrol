@@ -72,7 +72,6 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     private val remote = RemoteVolume(slot)
     private val holdStatus = MutableStateFlow(HoldStatus.OFF_ROUTE)
     private val backgroundOn = MutableStateFlow(false)
-    private var startedActivities = 0
     private var shownActivity: Activity? = null
     private val routeOnDac = MutableStateFlow(false)
     private val media = AndroidMediaVolume(audio, ::dacReady, ::appFocused)
@@ -111,6 +110,13 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     }
 
     private val switch = ServiceSwitch(start = ::startService, stop = ::stopService)
+
+    // The app's visibility, for the session (its idle close) and the keys
+    // service. One count for both, since activity instances can overlap.
+    private val visibility = VisibleCount { visible ->
+        app.session.setVisible(visible)
+        wiring.onVisible(visible)
+    }
     private val wiring = KeysWiring(remote, switch, hold) { why ->
         Toast.makeText(app, app.getString(R.string.keys_released, why), Toast.LENGTH_LONG).show()
     }
@@ -246,13 +252,13 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     override fun onActivityStarted(activity: Activity) {
         shownActivity = activity
         activity.window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(focus)
-        if (startedActivities++ == 0) wiring.onVisible(true)
+        visibility.onStarted()
     }
 
     override fun onActivityStopped(activity: Activity) {
         activity.window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(focus)
         if (shownActivity === activity) shownActivity = null
-        if (--startedActivities == 0) wiring.onVisible(false)
+        visibility.onStopped()
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

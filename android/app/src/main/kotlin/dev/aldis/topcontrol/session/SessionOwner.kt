@@ -89,7 +89,7 @@ class SessionOwner(
     // The newest setVolumeDb target not yet sent. Older ones are dropped.
     private val pendingVolumeDb = AtomicReference<Double?>(null)
 
-    /** From the activity's onStart (true) and onStop (false). */
+    /** Whether the app is on screen: KeysController counts started activities, so overlapping instances can't make it look hidden. */
     fun setVisible(isVisible: Boolean) = scheduler.execute {
         visible = isVisible
         idleClose?.cancel()

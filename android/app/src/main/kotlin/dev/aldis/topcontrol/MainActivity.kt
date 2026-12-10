@@ -11,8 +11,9 @@ import dev.aldis.topcontrol.ui.TopControlRoot
 import dev.aldis.topcontrol.ui.TopControlTheme
 
 /**
- * Hosts the Compose UI and tells the session when the app is on screen. The
- * session itself belongs to [TopControlApp].
+ * Hosts the Compose UI. The session itself belongs to [TopControlApp], and
+ * KeysController tells it when the app is on screen (counting started
+ * activities, so overlapping instances can't make it look hidden).
  *
  * This is the app's one exported component, so it acts on nothing an
  * incoming intent carries (the safety grep enforces that): an attach intent
@@ -46,16 +47,6 @@ class MainActivity : ComponentActivity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = app.keys.onKeyEvent(event) || super.onKeyDown(keyCode, event)
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = app.keys.onKeyEvent(event) || super.onKeyUp(keyCode, event)
-
-    override fun onStart() {
-        super.onStart()
-        app.session.setVisible(true)
-    }
-
-    override fun onStop() {
-        app.session.setVisible(false)
-        super.onStop()
-    }
 
     private fun onAttachIntent(intent: Intent?) {
         if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) app.session.connect()
