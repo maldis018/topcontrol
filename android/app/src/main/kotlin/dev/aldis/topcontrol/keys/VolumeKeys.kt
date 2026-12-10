@@ -19,12 +19,16 @@ interface VolumeWrites {
  * - In the background, the media session's remote volume provider does
  *   ([onAdjustVolume] for presses, [onSetVolumeTo] for bar drags).
  *
- * The keys are the DAC's only while [keysOnDac] says so ([KeysRoute]): the
- * DAC attached and permitted, with media's route the DAC (from Android 13;
- * before that, attached alone). Otherwise they're the phone's: nothing is consumed in
- * front, and a press that still reaches the remote provider (the session
- * not yet dropped after a route change) goes to media volume through
- * [elsewhere] instead of the DAC.
+ * The keys are the DAC's only while [keysOnDac] says so: [KeysRoute] with
+ * the DAC attached and permitted and media's route the DAC (from Android
+ * 13; before that, attached alone), and the keys not released after
+ * failing opens ([KeysWiring.volumeKeys]). KeysRoute debounces a route
+ * leaving the DAC: the keys stay with the DAC for up to
+ * [KeysRoute.RELEASE_AFTER_MS] after media's route moves elsewhere,
+ * playing or not, so a flap doesn't move them. Otherwise they're the
+ * phone's: nothing is consumed in front, and a press that still reaches
+ * the remote provider (the session not yet dropped after a route change)
+ * goes to media volume through [elsewhere] instead of the DAC.
  *
  * Every press is [STEPS_PER_PRESS] guarded scale steps through the session,
  * so the floor, the ceiling and the jump guard apply. Nothing here computes

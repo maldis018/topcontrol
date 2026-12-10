@@ -39,8 +39,10 @@ import dev.aldis.topcontrol.TopControlApp
  * commands. It holds no HID session; the session opens on a press.
  *
  * The service runs while the DAC is attached and permitted, but its media
- * session is active only while media plays to the DAC ([SessionGate]); with
- * media on Bluetooth earbuds, say, the keys are the phone's.
+ * session is active only while the keys go to the DAC ([SessionGate],
+ * following [KeysRoute]): media's route the DAC, with a route moving
+ * elsewhere (Bluetooth earbuds, say, playing or not) giving the keys to
+ * the phone after [KeysRoute.RELEASE_AFTER_MS], so a flap doesn't.
  */
 class KeyService : Service() {
     companion object {
