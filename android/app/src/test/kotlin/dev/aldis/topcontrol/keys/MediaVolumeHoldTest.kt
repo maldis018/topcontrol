@@ -310,6 +310,57 @@ class MediaVolumeHoldTest {
         assertEquals(HoldStatus.BELOW_MAX, hold.status)
     }
 
+    /** A retry that runs without focus again isn't repeated on later focus gains. */
+    @Test
+    fun retryThatLosesFocusAgainIsNotRepeated() {
+        media.heldAt = 8
+        media.focused = false
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        hold.onFocusGained()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        assertEquals(HoldStatus.NOT_FOCUSED, hold.status)
+        hold.onFocusGained()
+        assertEquals(2, dac.lowerings.size)
+    }
+
+    /** Each attach gets its own focus retry, even after the last one's was used up. */
+    @Test
+    fun replugGetsItsOwnFocusRetry() {
+        media.heldAt = 8
+        media.focused = false
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        hold.onFocusGained()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        detach()
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        hold.onFocusGained()
+        assertEquals(4, dac.lowerings.size)
+    }
+
+    /**
+     * Focus while media plays elsewhere keeps the retry for later, and
+     * media coming back to the DAC doesn't use it either: only a focus
+     * gain with media on the DAC does.
+     */
+    @Test
+    fun focusRetryWaitsForTheDacRoute() {
+        media.heldAt = 8
+        media.focused = false
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        media.onDac = false
+        hold.onAudioChanged()
+        hold.onFocusGained()
+        media.onDac = true
+        hold.onAudioChanged()
+        assertEquals(1, dac.lowerings.size)
+        hold.onFocusGained()
+        assertEquals(2, dac.lowerings.size)
+    }
+
     /** Focus with no failed try pending does nothing. */
     @Test
     fun focusAloneDoesNotTry() {

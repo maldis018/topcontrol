@@ -15,7 +15,7 @@
     <string name="keys_help_gap_music_app">While a music app is on screen, the keys change Android\'s media volume instead of the DAC (an Android 15 rule that hands the keys to the app in front).</string>
     <string name="keys_help_gap_quick_settings">Some phones\' Quick Settings volume sliders move Android\'s media volume, not the DAC.</string>
     <string name="keys_help_gap_playing">To get the keys in the background, the app tells Android it is playing although it plays nothing. That is a workaround and a future Android release could stop it working.</string>
-    <string name="keys_help_gap_media_volume">Some phones (OnePlus with OxygenOS, for one) only let an app change media volume while it\'s on screen and nothing covers it. If the DAC is plugged in while the app is in the background or a dialog is open, the app tries again the next time it\'s on screen.</string>
+    <string name="keys_help_gap_media_volume">Some phones (OnePlus with OxygenOS, for one) only let an app change media volume while it\'s on screen and nothing covers it. If the DAC is plugged in while the app is in the background or a dialog is open, the app tries once more the next time it\'s on screen.</string>
     <string name="keys_help_gap_first_press">After 30 seconds without a press, the app lets go of the DAC. The next press reconnects first, so it takes a little longer.</string>
 
     <string name="keys_gain_title">Gain staging</string>
@@ -25,7 +25,7 @@
     <string name="keys_hold_toast">Android\'s media volume was left below its maximum. See Volume keys in About for gain staging.</string>
     <string name="keys_hold_system_held">Android or the phone only let the app raise media volume part of the way, and the app won\'t override that. It turned the DAC back up by the part media volume didn\'t make up, as far as your floor, your ceiling and the limit on a single raise allow, so the level is no louder than before. For the full range, turn the DAC down first, then raise media volume yourself.</string>
     <string name="keys_hold_unsupported">Android or the phone didn\'t let the app change media volume at all, so it turned the DAC back up where it could and won\'t try again until the app restarts. Set media volume to its maximum yourself, with the DAC turned down first.</string>
-    <string name="keys_hold_not_focused">Media volume isn\'t at its maximum: the phone only lets the app change it while the app is on screen. The app turned the DAC back up where it could, and tries again the next time it\'s on screen.</string>
+    <string name="keys_hold_not_focused">Media volume isn\'t at its maximum: the phone only lets the app change it while the app is on screen. The app turned the DAC back up where it could. It tries once more the next time it\'s on screen with media playing through the DAC; after that, plug the DAC in again.</string>
     <string name="keys_hold_interrupted">Media volume or the output changed while the app was turning the DAC down, so it left media volume alone and, where it could, turned the DAC back up.</string>
     <string name="keys_hold_not_lowered">Media volume isn\'t at its maximum, and the app couldn\'t turn the DAC down first, so it left media volume alone.</string>
     <string name="keys_hold_below_max">Media volume isn\'t at its maximum. The app only raises it once each time the E50 II is plugged in (or when the app starts with it plugged in), turning the DAC down by the same amount first, and leaves it alone after that. To raise it yourself, turn the DAC down first.</string>

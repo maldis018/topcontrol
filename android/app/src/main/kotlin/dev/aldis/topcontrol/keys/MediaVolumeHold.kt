@@ -72,7 +72,7 @@ enum class HoldStatus {
     /** Setting media volume had no effect at all, with the app in focus (refused by Android or the phone). Not tried again until the app restarts. */
     UNSUPPORTED,
 
-    /** Setting media volume had no effect while the app didn't have focus (in the background, or under a dialog). Tried again when it gets focus. */
+    /** Setting media volume had no effect while the app didn't have focus (in the background, or under a dialog). Tried once more when it gets focus. */
     NOT_FOCUSED,
 
     /** The DAC couldn't be lowered first (or the result didn't cover the raise), so media volume was left alone. */
@@ -116,7 +116,8 @@ enum class HoldStatus {
  * OxygenOS only allows the change while the app has focus, so a raise
  * with no effect without focus (plugged in with the app in the background,
  * or under the notification-permission dialog) is tried once more when the
- * app's window next gets focus ([onFocusGained]).
+ * app's window next gets focus with media playing to the DAC
+ * ([onFocusGained]), once per attach.
  *
  * Main thread only; [main] brings the lowering's result back to it.
  */
@@ -142,6 +143,7 @@ class MediaVolumeHold(
     private var tried = false
     private var unsupported = false
     private var retryOnFocus = false
+    private var focusRetried = false
     private var busy = false
 
     var status = HoldStatus.OFF_ROUTE
@@ -153,6 +155,7 @@ class MediaVolumeHold(
             // The attach ended; the next one gets its own try.
             tried = false
             retryOnFocus = false
+            focusRetried = false
             set(HoldStatus.OFF_ROUTE)
             return
         }
@@ -167,11 +170,13 @@ class MediaVolumeHold(
 
     /**
      * The app's window got focus. After a raise that had no effect without
-     * focus, this attach's try is made again, once.
+     * focus, this attach's try is made again: once per attach, and only
+     * while media plays to the DAC (otherwise it waits for a later focus).
      */
     fun onFocusGained() {
-        if (!retryOnFocus) return
+        if (!retryOnFocus || !media.routeIsDac()) return
         retryOnFocus = false
+        focusRetried = true
         tried = false
         set(HoldStatus.BELOW_MAX)
         onAudioChanged()
@@ -250,7 +255,8 @@ class MediaVolumeHold(
             unsupported = true
             set(HoldStatus.UNSUPPORTED)
         } else if (reached <= from) {
-            retryOnFocus = true
+            // The one retry per attach; a retry that lost focus again isn't repeated.
+            retryOnFocus = !focusRetried
             set(HoldStatus.NOT_FOCUSED)
         } else {
             set(HoldStatus.SYSTEM_HELD)
