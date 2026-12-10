@@ -25,57 +25,40 @@ class KeysRouteTest {
         assertEquals(listOf(true, false), changes)
     }
 
-    /** A track skip in the music app (playback stops for a moment, no route seen) leaves the keys with the DAC. */
+    /** A flap shorter than RELEASE_AFTER_MS (a track change, a route blip) leaves the keys with the DAC. */
     @Test
-    fun trackSkipBlipKeepsTheKeys() {
+    fun shortFlapKeepsTheKeys() {
         look(RouteSample.ON_DAC)
-        look(RouteSample.IDLE_ELSEWHERE)
-        scheduler.advance(KeysRoute.RELEASE_AFTER_MS * 5)
-        assertTrue(look(RouteSample.ON_DAC))
-        assertEquals(listOf(true), changes)
-    }
-
-    /** Media seen playing elsewhere for less than RELEASE_AFTER_MS doesn't take the keys. */
-    @Test
-    fun shortPlayElsewhereKeepsTheKeys() {
-        look(RouteSample.ON_DAC)
-        look(RouteSample.PLAYING_ELSEWHERE)
+        look(RouteSample.ELSEWHERE)
         scheduler.advance(KeysRoute.RELEASE_AFTER_MS - 1)
         look(RouteSample.ON_DAC)
         scheduler.advance(KeysRoute.RELEASE_AFTER_MS)
         assertEquals(listOf(true), changes)
     }
 
-    /** Media back on the DAC ends the wait, so playing elsewhere again starts a fresh one. */
+    /** Media back on the DAC ends the wait, so going elsewhere again starts a fresh one. */
     @Test
     fun backOnTheDacStartsTheWaitAgain() {
         look(RouteSample.ON_DAC)
-        look(RouteSample.PLAYING_ELSEWHERE)
+        look(RouteSample.ELSEWHERE)
         scheduler.advance(KeysRoute.RELEASE_AFTER_MS - 1)
         look(RouteSample.ON_DAC)
-        look(RouteSample.PLAYING_ELSEWHERE)
+        look(RouteSample.ELSEWHERE)
         scheduler.advance(1)
         assertTrue(route.onDac)
         scheduler.advance(KeysRoute.RELEASE_AFTER_MS)
         assertFalse(route.onDac)
     }
 
-    /** A pause right after media was seen elsewhere cancels the release: nothing playing never takes the keys. */
+    /**
+     * Media's route staying on another device for RELEASE_AFTER_MS gives
+     * the keys to the phone, playing or not: music paused with earbuds
+     * connected leaves the keys on the earbuds, not on a silent DAC.
+     */
     @Test
-    fun pauseCancelsTheRelease() {
+    fun routeElsewhereReleases() {
         look(RouteSample.ON_DAC)
-        look(RouteSample.PLAYING_ELSEWHERE)
-        look(RouteSample.IDLE_ELSEWHERE)
-        now = RouteSample.PLAYING_ELSEWHERE
-        scheduler.advance(KeysRoute.RELEASE_AFTER_MS)
-        assertTrue(route.onDac)
-    }
-
-    /** Media playing to another device for RELEASE_AFTER_MS gives the keys to the phone, in front as in the background. */
-    @Test
-    fun playingElsewhereReleases() {
-        look(RouteSample.ON_DAC)
-        look(RouteSample.PLAYING_ELSEWHERE)
+        look(RouteSample.ELSEWHERE)
         scheduler.advance(KeysRoute.RELEASE_AFTER_MS - 1)
         assertTrue(route.onDac)
         scheduler.advance(1)
@@ -83,38 +66,32 @@ class KeysRouteTest {
         assertEquals(listOf(true, false), changes)
     }
 
-    /** A release only lands if media is still playing elsewhere when it's due. */
+    /** A release only lands if media's route is still not the DAC when it's due. */
     @Test
     fun releaseChecksAgainWhenDue() {
         look(RouteSample.ON_DAC)
-        look(RouteSample.PLAYING_ELSEWHERE)
-        now = RouteSample.IDLE_ELSEWHERE
+        look(RouteSample.ELSEWHERE)
+        now = RouteSample.ON_DAC
         scheduler.advance(KeysRoute.RELEASE_AFTER_MS)
         assertTrue(route.onDac)
     }
 
-    /** A pause in between starts the wait again: an earlier wait doesn't land early. */
+    /** Media routed elsewhere never gives the keys to the DAC, however long it stays there. */
     @Test
-    fun aPauseRestartsTheWait() {
-        look(RouteSample.ON_DAC)
-        look(RouteSample.PLAYING_ELSEWHERE)
-        scheduler.advance(KeysRoute.RELEASE_AFTER_MS - 1)
-        look(RouteSample.PLAYING_ELSEWHERE)
-        look(RouteSample.IDLE_ELSEWHERE)
-        look(RouteSample.PLAYING_ELSEWHERE)
-        scheduler.advance(1)
-        assertTrue(route.onDac)
-        scheduler.advance(KeysRoute.RELEASE_AFTER_MS)
-        assertFalse(route.onDac)
+    fun elsewhereNeverGivesTheKeys() {
+        assertFalse(look(RouteSample.ELSEWHERE))
+        scheduler.advance(KeysRoute.RELEASE_AFTER_MS * 5)
+        assertFalse(look(RouteSample.ELSEWHERE))
+        assertTrue(changes.isEmpty())
     }
 
-    /** Repeated looks while media plays elsewhere don't push the release back. */
+    /** Repeated looks while media stays elsewhere don't push the release back. */
     @Test
     fun repeatedLooksDoNotPostponeTheRelease() {
         look(RouteSample.ON_DAC)
-        look(RouteSample.PLAYING_ELSEWHERE)
+        look(RouteSample.ELSEWHERE)
         scheduler.advance(KeysRoute.RELEASE_AFTER_MS - 1)
-        look(RouteSample.PLAYING_ELSEWHERE)
+        look(RouteSample.ELSEWHERE)
         scheduler.advance(1)
         assertFalse(route.onDac)
     }

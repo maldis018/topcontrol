@@ -29,7 +29,7 @@ class AndroidMediaVolume(
 
     /** Where media is now, for the keys ([DacRoute.sample]). */
     fun routeSample(): RouteSample =
-        DacRoute.sample(Build.VERSION.SDK_INT, ready(), outputs(), ::mediaIds, audio::isMusicActive)
+        DacRoute.sample(Build.VERSION.SDK_INT, ready(), outputs(), ::mediaIds)
 
     override fun dacReady(): Boolean = ready()
 

@@ -35,8 +35,7 @@ object DacRoute {
      * - [RouteSample.NO_DAC] without the DAC attached and permitted;
      * - [RouteSample.ON_DAC] when media's route is the DAC ([pick]), or
      *   always before Android 13, where the route can't be told;
-     * - otherwise [RouteSample.PLAYING_ELSEWHERE] while media is playing
-     *   ([musicActive]), else [RouteSample.IDLE_ELSEWHERE].
+     * - otherwise [RouteSample.ELSEWHERE], whether or not anything plays.
      *
      * A Bluetooth device being connected, or being the communication
      * device, doesn't matter; only media's own route does.
@@ -46,11 +45,9 @@ object DacRoute {
         dacReady: Boolean,
         outputs: List<AudioOutput>,
         mediaIds: () -> List<Int>,
-        musicActive: () -> Boolean,
     ): RouteSample = when {
         !dacReady -> RouteSample.NO_DAC
         sdk < MIN_SDK || pick(sdk, dacReady, outputs, mediaIds) != null -> RouteSample.ON_DAC
-        musicActive() -> RouteSample.PLAYING_ELSEWHERE
-        else -> RouteSample.IDLE_ELSEWHERE
+        else -> RouteSample.ELSEWHERE
     }
 }

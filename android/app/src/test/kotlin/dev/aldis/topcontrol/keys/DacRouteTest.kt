@@ -23,8 +23,7 @@ class DacRouteTest {
         ready: Boolean = true,
         outputs: List<AudioOutput> = listOf(speaker, usb),
         media: List<Int> = listOf(usb.id),
-        playing: Boolean = true,
-    ) = DacRoute.sample(sdk, ready, outputs, { media }) { playing }
+    ) = DacRoute.sample(sdk, ready, outputs) { media }
 
     /** The one USB output, with the DAC attached and media playing to it, is the DAC. */
     @Test
@@ -64,20 +63,11 @@ class DacRouteTest {
         assertNull(pick(outputs = listOf(speaker), media = listOf(speaker.id)))
     }
 
-    /** From Android 13 the keys follow media's route: the DAC, or another device that media is playing to. */
+    /** From Android 13 the keys follow media's route: the DAC, or another device media is routed to. */
     @Test
     fun samplesFollowMediasRoute() {
         assertEquals(RouteSample.ON_DAC, sample())
-        assertEquals(RouteSample.PLAYING_ELSEWHERE, sample(outputs = listOf(speaker, usb, earbuds), media = listOf(earbuds.id)))
-    }
-
-    /** Media routed elsewhere with nothing playing (a pause, a track change) is told apart from media playing there. */
-    @Test
-    fun nothingPlayingElsewhereIsIdle() {
-        assertEquals(
-            RouteSample.IDLE_ELSEWHERE,
-            sample(outputs = listOf(speaker, usb, earbuds), media = listOf(earbuds.id), playing = false),
-        )
+        assertEquals(RouteSample.ELSEWHERE, sample(outputs = listOf(speaker, usb, earbuds), media = listOf(earbuds.id)))
     }
 
     /**
