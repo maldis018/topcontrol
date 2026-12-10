@@ -108,15 +108,24 @@ dependencies {
 //   /home is a symlink to /var/home, and UniFFI's askama templates fail to
 //   resolve through it). Its bin/ goes first on PATH, so build scripts use
 //   rustup's toolchain, which has the Android target.
-// - CARGO (default $CARGO_HOME/bin/cargo).
+// - CARGO (default $CARGO_HOME/bin/cargo if there is one, else cargo on PATH).
 // The NDK is the one AGP resolves for ndkVersion above.
+//
+// The native library is built with the checkout and CARGO_HOME remapped to
+// fixed paths (see CargoNdkTask), so the release APK doesn't depend on where
+// it was built. That needs the same tag, Rust toolchain, NDK, cargo-ndk and
+// JDK on both sides (docs/android-release.md, "F-Droid").
 // ---------------------------------------------------------------------------
 
 val repoRoot: File = (System.getenv("TOPCTL_REPO_ROOT")?.takeIf { it.isNotBlank() }?.let(::File) ?: rootDir.parentFile)
     .canonicalFile
 val hostCargoHome: String = (System.getenv("CARGO_HOME")?.takeIf { it.isNotBlank() }?.let(::File)
     ?: File(System.getProperty("user.home"), ".cargo")).canonicalPath
-val hostCargo: String = System.getenv("CARGO")?.takeIf { it.isNotBlank() } ?: "$hostCargoHome/bin/cargo"
+val hostCargo: String = System.getenv("CARGO")?.takeIf { it.isNotBlank() }
+    ?: File(hostCargoHome, "bin/cargo").takeIf { it.canExecute() }?.path
+    // No cargo in CARGO_HOME/bin: Debian's rustup package (what F-Droid's build
+    // server uses) puts it in /usr/bin, so take the one on PATH.
+    ?: "cargo"
 // Every workspace crate, not just topctl-android's dependencies today, so a
 // new dependency can't leave a stale library up to date. Cargo itself
 // decides what to rebuild.
@@ -193,7 +202,35 @@ abstract class CargoNdkTask : CargoTask() {
             "build", "--locked", "-p", "topctl-android",
         )
         if (release.get()) args += "--release"
-        cargo(*args.toTypedArray(), env = mapOf("ANDROID_NDK_HOME" to ndkDir.get().asFile.path))
+        cargo(
+            *args.toTypedArray(),
+            env = mapOf(
+                "ANDROID_NDK_HOME" to ndkDir.get().asFile.path,
+                "CARGO_ENCODED_RUSTFLAGS" to rustflags().joinToString("\u001f"),
+            ),
+        )
+    }
+
+    /**
+     * The caller's rustflags (CARGO_ENCODED_RUSTFLAGS, else RUSTFLAGS, the
+     * order Cargo reads them in; CI sets RUSTFLAGS=-D warnings), plus
+     * remappings of the checkout and CARGO_HOME. Panic messages carry source
+     * paths, those of crates.io crates under CARGO_HOME, so without these the
+     * library would differ with the directory it was built in. Passed encoded,
+     * so a path with spaces stays one argument. Rustflags in Cargo config
+     * files don't apply here: the environment overrides them.
+     */
+    private fun rustflags(): List<String> {
+        val inherited = System.getenv("CARGO_ENCODED_RUSTFLAGS")
+            ?.let { encoded -> if (encoded.isEmpty()) emptyList() else encoded.split('\u001f') }
+            ?: System.getenv("RUSTFLAGS")?.trim()?.takeIf { it.isNotEmpty() }?.split(Regex("""\s+"""))
+            ?: emptyList()
+        // rustc applies the last remapping that matches, so CARGO_HOME's wins
+        // if it is inside the checkout.
+        return inherited + listOf(
+            "--remap-path-prefix=${workDir.get().asFile.path}=/topcontrol",
+            "--remap-path-prefix=${cargoHome.get()}=/cargo",
+        )
     }
 }
 

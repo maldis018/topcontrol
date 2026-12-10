@@ -4,6 +4,12 @@
 # run (no Rust is built):
 #   - the versionCode check: the build fails, naming the number to set,
 #     unless versionCode is X*10000 + Y*100 + Z of Cargo.toml's version;
+#   - which cargo the Rust tasks run: CARGO_HOME/bin/cargo when there is
+#     one, else cargo on PATH (Debian's rustup package, as on F-Droid's
+#     build server);
+#   - the rustflags the native library is built with: the caller's
+#     (CARGO_ENCODED_RUSTFLAGS, else RUSTFLAGS) plus the path remappings
+#     that keep the build directory out of the library.
 # Needs what the app build needs (ANDROID_HOME with NDK 30.0.16248370, a
 # JDK, Gradle's dependencies). Exits 1 if any case fails.
 set -euo pipefail
@@ -83,6 +89,37 @@ name="the raised version with its versionCode builds"
 if gradle "$work/v2.log" -- help; then ok "$name"; else not_ok "$name" "$work/v2.log"; fi
 cp "$android/app/build.gradle.kts" "$gradle_file"
 cp "$android/../Cargo.toml" "$cargo_toml"
+
+# --- cargo lookup and rustflags ------------------------------------------
+# ndk_case <name> <want ran> <want flags> <env assignments...>
+ndk_case() {
+    local name=$1 want_ran=$2 want_flags=$3
+    shift 3
+    rm -f "$work/cargo.log"
+    if ! gradle "$work/ndk.log" CARGO_HOME="${home:?}" "$@" -- :app:cargoNdkRelease --rerun; then
+        not_ok "$name (the build failed)" "$work/ndk.log"
+        return
+    fi
+    if [[ ! -f $work/cargo.log ]]; then
+        not_ok "$name (no cargo ran)" "$work/ndk.log"
+    elif ! grep -qxF "ran: $want_ran" "$work/cargo.log" || ! grep -q '^args: ndk .* --release$' "$work/cargo.log"; then
+        not_ok "$name (want the $want_ran cargo running cargo ndk)" "$work/cargo.log"
+    elif ! grep -qxF "flags: $want_flags" "$work/cargo.log"; then
+        not_ok "$name (want flags: $want_flags)" "$work/cargo.log"
+    else
+        ok "$name"
+    fi
+}
+remaps="--remap-path-prefix=$root=/topcontrol"
+home=$home_with_cargo
+ndk_case "CARGO_HOME/bin/cargo goes first; RUSTFLAGS are kept" home \
+    "-D|warnings|$remaps|--remap-path-prefix=$home_with_cargo=/cargo" RUSTFLAGS=" -D  warnings "
+ndk_case "an empty CARGO_ENCODED_RUSTFLAGS means no flags, as in Cargo: only the remappings" home \
+    "$remaps|--remap-path-prefix=$home_with_cargo=/cargo" CARGO_ENCODED_RUSTFLAGS= RUSTFLAGS=-Dunused
+home=$home_without_cargo
+ndk_case "no cargo in CARGO_HOME/bin: cargo on PATH; CARGO_ENCODED_RUSTFLAGS win over RUSTFLAGS" path \
+    "-Cfoo=a b|-Dwarnings|$remaps|--remap-path-prefix=$home_without_cargo=/cargo" \
+    "CARGO_ENCODED_RUSTFLAGS=-Cfoo=a b"$'\037'"-Dwarnings" RUSTFLAGS=-Dunused
 
 echo "$ran cases"
 exit $bad
