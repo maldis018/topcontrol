@@ -31,8 +31,7 @@ pub use types::{
     VolumeOutcome,
 };
 
-use topctl_device::guard::MAX_JUMP_DB;
-use topctl_device::volume::Limits;
+use topctl_device::volume::{JUMP_MAX_DB, JUMP_MIN_DB, Limits};
 use topctl_proto::Volume;
 use topctl_proto::command::{
     AUTO_POWER_TIMEOUTS, DIM_SCREEN_TIMEOUTS, DSD_FILTER_NAMES, PCM_FILTER_NAMES,
@@ -64,10 +63,10 @@ pub fn normalized_limits(limits: VolumeLimits) -> VolumeLimits {
     Limits::from(limits).normalized().into()
 }
 
-/// The largest volume raise allowed in one write, in dB.
+/// The range a user can set the jump limit to, in dB: `[min, max]`.
 #[uniffi::export]
-pub fn max_jump_db() -> f64 {
-    MAX_JUMP_DB
+pub fn jump_limit_range_db() -> Vec<f64> {
+    vec![JUMP_MIN_DB, JUMP_MAX_DB]
 }
 
 /// PCM filter names by raw value.

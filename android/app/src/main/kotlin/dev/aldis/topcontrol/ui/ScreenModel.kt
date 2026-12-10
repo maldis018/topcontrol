@@ -179,10 +179,21 @@ fun limitsSavedAs(asked: VolumeLimits, stored: VolumeLimits): LimitsSaved =
  * saving would squeeze a floor that close into a 1 dB window.
  */
 fun withCeilingOf(draft: VolumeLimits, suggested: VolumeLimits): VolumeLimits =
-    VolumeLimits(
+    draft.copy(
         floorDb = if (draft.floorDb <= suggested.ceilingDb - MIN_LIMIT_GAP_DB) draft.floorDb else suggested.floorDb,
         ceilingDb = suggested.ceilingDb,
     )
+
+/**
+ * The jump limit number the user typed, if it is a number in [range]
+ * (`jumpLimitRangeDb()`, 1 to 30 dB); null otherwise. The bridge snaps it to 0.5 dB on save.
+ */
+fun parseJumpDb(text: String, range: ClosedFloatingPointRange<Double>): Double? =
+    text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it in range }
+
+/** How the jump limit's number shows in its field: no ".0" for a whole number. */
+fun jumpDbText(db: Double): String =
+    if (db == Math.rint(db)) db.toLong().toString() else db.toString()
 
 /** The closest the floor and ceiling can be (the bridge keeps them this far apart). */
 private const val MIN_LIMIT_GAP_DB = 1.0

@@ -157,28 +157,31 @@ impl Device {
     }
 
     /// Move the volume by `steps` scale steps (positive is louder; 0.5 dB
-    /// each above -50 dB, 1 dB below), within `limits` and at most
-    /// `maxJumpDb` up in one write.
+    /// each above -50 dB, 1 dB below), within `limits` and, while its jump
+    /// limit is on, at most `limits.maxJumpDb` up in one write.
     pub fn volume_step(
         &self,
         steps: i32,
         limits: VolumeLimits,
     ) -> Result<VolumeOutcome, DeviceError> {
+        let limits = Limits::from(limits);
         self.core
-            .volume(|cur| volume::step(cur, steps, limits.into()), None)
+            .volume(|cur| volume::step(cur, steps, limits), None, limits)
     }
 
-    /// Go to `db`, held within `limits` and at most `maxJumpDb` up in one
-    /// write. `limited` says which limit held the request: the jump limit
-    /// if it cut the write, else the ceiling or floor `db` was beyond.
+    /// Go to `db`, held within `limits` and, while its jump limit is on, at
+    /// most `limits.maxJumpDb` up in one write. `limited` says which limit
+    /// held the request: the jump limit if it cut the write, else the
+    /// ceiling or floor `db` was beyond.
     pub fn set_volume_db(
         &self,
         db: f64,
         limits: VolumeLimits,
     ) -> Result<VolumeOutcome, DeviceError> {
-        let cut = absolute_cut(db, limits.into());
+        let limits = Limits::from(limits);
+        let cut = absolute_cut(db, limits);
         self.core
-            .volume(|cur| volume::absolute(cur, db, limits.into()), cut)
+            .volume(|cur| volume::absolute(cur, db, limits), cut, limits)
     }
 
     /// Lower the volume by at least `db` (which must be positive), keeping
@@ -379,13 +382,15 @@ impl Core {
     }
 
     /// Plan a volume write on a fresh snapshot and send it through the
-    /// guard with that same snapshot. `cut` is a limit the request was
+    /// guard with that same snapshot and the jump limit of the `limits` it
+    /// was planned with, so the two agree. `cut` is a limit the request was
     /// already held by before planning; a limit the planner reports (a jump
     /// cut) wins over it.
     fn volume(
         &self,
         plan: impl FnOnce(Volume) -> Plan,
         cut: Option<Limit>,
+        limits: Limits,
     ) -> Result<VolumeOutcome, DeviceError> {
         self.with_session(|s, t| {
             let cur = s.get_settings(t)?;
@@ -404,7 +409,7 @@ impl Core {
                 &cur,
                 Setting::Volume,
                 i32::from(raw),
-                Some(guard::MAX_JUMP_DB),
+                limits.max_raise(),
                 t,
             )?;
             Ok(VolumeOutcome {
@@ -430,6 +435,7 @@ impl Core {
             let target = volume::lowered_by(cur.volume, db).ok_or_else(|| {
                 DeviceError::refused(format!("the DAC can't go {db:.1} dB below {}", cur.volume))
             })?;
+            // Quieter only, so the default jump limit never cuts it.
             let out = guard::write(
                 s,
                 &cur,
@@ -458,6 +464,8 @@ impl Core {
             if setting == Setting::DsdFilter && cur.output_level == ProtoOutputLevel::High {
                 return Err(DeviceError::refused(DSD_LOCKED));
             }
+            // Not meant for volume (that goes through `volume`); the default
+            // jump limit keeps it safe if one ever comes this way.
             let out = guard::write(s, &cur, setting, value, Some(guard::MAX_JUMP_DB), t)?;
             Ok(SettingOutcome { sent: out.sent })
         })

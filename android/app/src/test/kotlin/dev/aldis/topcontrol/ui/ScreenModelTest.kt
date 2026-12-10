@@ -276,6 +276,34 @@ class NoteMappingTest {
         assertEquals(VolumeLimits(-71.0, -70.0), withCeilingOf(VolumeLimits(-71.0, -20.0), suggested))
     }
 
+    /** Taking the ceiling from the current volume leaves the user's jump limit as it is. */
+    @Test
+    fun suggestedCeilingKeepsTheJumpLimit() {
+        val draft = VolumeLimits(-45.0, -20.0, jumpLimit = false, maxJumpDb = 3.0)
+        val out = withCeilingOf(draft, VolumeLimits(-60.0, -10.0))
+        assertEquals(VolumeLimits(-45.0, -10.0, jumpLimit = false, maxJumpDb = 3.0), out)
+    }
+
+    /** The jump limit field takes a number in range, with a comma or a point; anything else is refused. */
+    @Test
+    fun jumpNumbersOutsideTheRangeAreRefused() {
+        val range = 1.0..30.0
+        assertEquals(6.0, parseJumpDb("6", range))
+        assertEquals(4.5, parseJumpDb(" 4.5 ", range))
+        assertEquals(4.5, parseJumpDb("4,5", range))
+        assertEquals(1.0, parseJumpDb("1", range))
+        assertEquals(30.0, parseJumpDb("30", range))
+        for (bad in listOf("", "0", "0.5", "30.5", "45", "-3", "abc", "NaN", "Infinity")) {
+            assertNull(bad, parseJumpDb(bad, range))
+        }
+    }
+
+    @Test
+    fun jumpNumbersShowWithoutATrailingZero() {
+        assertEquals("6", jumpDbText(6.0))
+        assertEquals("4.5", jumpDbText(4.5))
+    }
+
     /** A save that came back different says so. */
     @Test
     fun savedLimitsAreAdjustedWhenTheyDiffer() {

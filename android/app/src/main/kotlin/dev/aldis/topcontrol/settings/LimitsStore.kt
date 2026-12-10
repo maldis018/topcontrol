@@ -42,7 +42,9 @@ enum class LimitsProblem {
 }
 
 /**
- * The volume floor and ceiling the user chose, saved in DataStore.
+ * The volume floor and ceiling the user chose, and their jump limit (on or
+ * off, and its number), saved in DataStore. A file saved before the jump
+ * limit existed reads with the default's (on, 6 dB).
  *
  * [limits] is always normalized (snapped onto the DAC's scale and kept in
  * order, by the bridge's `normalizedLimits`) and holds the saved value from
@@ -118,6 +120,8 @@ class LimitsStore private constructor(
             store.edit {
                 it[FLOOR] = normalized.floorDb
                 it[CEILING] = normalized.ceilingDb
+                it[JUMP_LIMIT] = normalized.jumpLimit
+                it[MAX_JUMP] = normalized.maxJumpDb
                 it.remove(RESET_FLAG)
             }
             current.value = normalized
@@ -128,12 +132,14 @@ class LimitsStore private constructor(
     companion object {
         private val FLOOR = doublePreferencesKey("floor_db")
         private val CEILING = doublePreferencesKey("ceiling_db")
+        private val JUMP_LIMIT = booleanPreferencesKey("jump_limit")
+        private val MAX_JUMP = doublePreferencesKey("max_jump_db")
 
         // Written in place of a damaged file, so the reset is remembered.
         private val RESET_FLAG = booleanPreferencesKey("limits_reset")
 
         // Used only when the native library that owns the defaults can't be called.
-        private val FALLBACK = VolumeLimits(floorDb = -60.0, ceilingDb = -20.0)
+        private val FALLBACK = VolumeLimits(floorDb = -60.0, ceilingDb = -20.0, jumpLimit = true, maxJumpDb = 6.0)
 
         /**
          * Opens the limits saved in [file]. A damaged file is replaced by
@@ -189,7 +195,14 @@ class LimitsStore private constructor(
             var d = FALLBACK
             val initial = try {
                 d = defaults()
-                normalize(VolumeLimits(saved[FLOOR] ?: d.floorDb, saved[CEILING] ?: d.ceilingDb))
+                normalize(
+                    VolumeLimits(
+                        floorDb = saved[FLOOR] ?: d.floorDb,
+                        ceilingDb = saved[CEILING] ?: d.ceilingDb,
+                        jumpLimit = saved[JUMP_LIMIT] ?: d.jumpLimit,
+                        maxJumpDb = saved[MAX_JUMP] ?: d.maxJumpDb,
+                    ),
+                )
             } catch (e: LinkageError) {
                 log("native library unavailable, using fixed limits: $e")
                 problem = LimitsProblem.UNREADABLE

@@ -31,11 +31,15 @@ import java.io.IOException
  * The real normalizer is Rust's and needs the native library, which JVM
  * tests don't load (its own tests are in topctl-android). This stand-in
  * has the same shape: both values held to the scale, the floor kept below
- * the ceiling.
+ * the ceiling, the jump limit's number held to 1 to 30 dB.
  */
 private fun fakeNormalize(l: VolumeLimits): VolumeLimits {
     val ceiling = l.ceilingDb.coerceIn(-98.0, 0.0)
-    return VolumeLimits(l.floorDb.coerceIn(-99.0, ceiling - 1.0), ceiling)
+    return l.copy(
+        floorDb = l.floorDb.coerceIn(-99.0, ceiling - 1.0),
+        ceilingDb = ceiling,
+        maxJumpDb = l.maxJumpDb.coerceIn(1.0, 30.0),
+    )
 }
 
 private val DEFAULTS = VolumeLimits(-61.0, -21.0)
@@ -69,6 +73,31 @@ class LimitsStoreTest {
     fun savedLimitsSurviveARestart() {
         runBlocking { open().set(VolumeLimits(-50.0, -30.0)) }
         assertEquals(VolumeLimits(-50.0, -30.0), open().limits.value)
+    }
+
+    /** The jump limit, off and with its number, is saved and read back like the floor and ceiling. */
+    @Test
+    fun jumpLimitSurvivesARestart() {
+        val off = VolumeLimits(-50.0, -30.0, jumpLimit = false, maxJumpDb = 3.5)
+        runBlocking { open().set(off) }
+        assertEquals(off, open().limits.value)
+        val on = off.copy(jumpLimit = true, maxJumpDb = 12.0)
+        runBlocking { open().set(on) }
+        assertEquals(on, open().limits.value)
+    }
+
+    /** Limits saved before the jump limit existed read with it on, at the default's number. */
+    @Test
+    fun limitsSavedBeforeTheJumpLimitReadWithItOn() {
+        runBlocking {
+            store.edit {
+                it[doublePreferencesKey("floor_db")] = -50.0
+                it[doublePreferencesKey("ceiling_db")] = -30.0
+            }
+        }
+        val defaults = DEFAULTS.copy(maxJumpDb = 4.0)
+        val read = LimitsStore.open(store, ::fakeNormalize, { defaults }).limits.value
+        assertEquals(VolumeLimits(-50.0, -30.0, jumpLimit = true, maxJumpDb = 4.0), read)
     }
 
     /** A save shows, and stores, the normalized values, not what was typed. */

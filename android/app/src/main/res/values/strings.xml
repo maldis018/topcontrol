@@ -73,7 +73,16 @@
 
     <!-- Limits -->
     <string name="limits_title">Volume limits</string>
-    <string name="limits_explanation">The ceiling is the loudest level this app will take the volume to, and a single change can never raise it by more than a few dB. The floor is the quietest level its buttons and slider go to; use Mute for silence.</string>
+    <string name="limits_explanation">The ceiling is the loudest level this app will take the volume to. The floor is the quietest level its buttons and slider go to; use Mute for silence.</string>
+    <string name="limits_jump_switch">Raise the volume by at most this much at a time</string>
+    <string name="limits_jump_field">dB at a time</string>
+    <string name="limits_jump_explanation">Each change, from the slider, the buttons or the volume keys, raises the volume by no more than this. Your ceiling still applies.</string>
+    <string name="limits_jump_invalid">Enter a number from %1$.0f to %2$.0f dB.</string>
+    <string name="limits_jump_off">Off: volume changes are not capped. One change can go straight to your ceiling.</string>
+    <string name="limits_jump_dialog_title">Turn off the volume jump limit?</string>
+    <string name="limits_jump_dialog_text">Volume changes will no longer be capped. One change, such as dragging the slider to the top, can go straight to your ceiling. Sudden loud jumps can hurt your hearing and your equipment.</string>
+    <string name="limits_jump_dialog_cancel">Cancel</string>
+    <string name="limits_jump_dialog_confirm">Turn off</string>
     <string name="limits_ceiling_value">Ceiling: %1$.1f dB</string>
     <string name="limits_floor_value">Floor: %1$.1f dB</string>
     <string name="limits_save">Save</string>

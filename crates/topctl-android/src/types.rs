@@ -142,13 +142,27 @@ impl SettingKind {
     }
 }
 
-/// The user's volume floor and ceiling in dB. Rust enforces them; Kotlin
-/// only passes them in. Out-of-range or reversed values are treated as the
-/// nearest sane limits (see `topctl_device::volume::Limits`).
+/// The user's volume floor and ceiling in dB, and their jump limit. Rust
+/// enforces them; Kotlin only passes them in. Out-of-range or reversed
+/// values are treated as the nearest sane limits (see
+/// `topctl_device::volume::Limits`); a jump limit is never switched off by
+/// a bad number, only by `jump_limit = false`.
+///
+/// The jump fields default to on at 6 dB in Kotlin's constructor, which
+/// keeps tests short. App code builds limits with `copy` from saved or
+/// default limits, so it never drops the user's jump setting.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct VolumeLimits {
     pub floor_db: f64,
     pub ceiling_db: f64,
+    /// Cap each raise at `max_jump_db`. Off lets one write go straight to
+    /// the ceiling.
+    #[uniffi(default = true)]
+    pub jump_limit: bool,
+    /// Largest raise in one write while `jump_limit` is on, 1 to 30 dB
+    /// once normalized. Kept while it is off.
+    #[uniffi(default = 6.0)]
+    pub max_jump_db: f64,
 }
 
 impl From<Limits> for VolumeLimits {
@@ -156,17 +170,19 @@ impl From<Limits> for VolumeLimits {
         Self {
             floor_db: l.floor_db,
             ceiling_db: l.ceiling_db,
+            jump_limit: l.jump_limit,
+            max_jump_db: l.max_jump_db,
         }
     }
 }
 
 impl From<VolumeLimits> for Limits {
     fn from(l: VolumeLimits) -> Self {
-        // The app has no jump-limit setting yet: the default (on, 6 dB).
         Self {
             floor_db: l.floor_db,
             ceiling_db: l.ceiling_db,
-            ..Self::default()
+            jump_limit: l.jump_limit,
+            max_jump_db: l.max_jump_db,
         }
     }
 }
@@ -178,7 +194,7 @@ pub enum VolumeLimit {
     Ceiling,
     /// The user's floor.
     Floor,
-    /// The largest single raise allowed (`maxJumpDb`).
+    /// The user's jump limit (`VolumeLimits.maxJumpDb`).
     Jump,
 }
 

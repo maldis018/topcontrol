@@ -247,6 +247,8 @@ fn lim(floor_db: f64, ceiling_db: f64) -> VolumeLimits {
     VolumeLimits {
         floor_db,
         ceiling_db,
+        jump_limit: true,
+        max_jump_db: 6.0,
     }
 }
 
@@ -308,6 +310,49 @@ fn a_raise_past_the_jump_limit_is_cut_to_6_db() {
         dac.writes_to(id::VOLUME),
         [raw(-34.0) as i32, raw(-28.0) as i32, raw(-22.0) as i32]
     );
+}
+
+#[test]
+fn the_jump_limit_follows_the_users_setting() {
+    let (dac, d, _events) = connected(-40.0, false);
+    let three = VolumeLimits {
+        max_jump_db: 3.0,
+        ..lim(-99.0, 0.0)
+    };
+    let out = d.set_volume_db(-10.0, three).unwrap();
+    assert_eq!(
+        (out.limited, out.volume_db),
+        (Some(VolumeLimit::Jump), -37.0)
+    );
+    // Off: straight to the target, and the ceiling still holds.
+    let off = VolumeLimits {
+        jump_limit: false,
+        ..lim(-99.0, -15.0)
+    };
+    let out = d.set_volume_db(-15.0, off).unwrap();
+    assert_eq!((out.limited, out.volume_db), (None, -15.0));
+    let out = d.volume_step(40, off).unwrap();
+    assert_eq!(
+        (out.sent, out.limited, out.volume_db),
+        (false, Some(VolumeLimit::Ceiling), -15.0)
+    );
+    assert_eq!(
+        dac.writes_to(id::VOLUME),
+        [raw(-37.0) as i32, raw(-15.0) as i32]
+    );
+}
+
+#[test]
+fn normalized_limits_keep_the_jump_setting() {
+    let n = topctl_android::normalized_limits(VolumeLimits {
+        jump_limit: false,
+        max_jump_db: 4.3,
+        ..lim(-60.0, -20.0)
+    });
+    assert_eq!((n.jump_limit, n.max_jump_db), (false, 4.5));
+    let d = topctl_android::default_limits();
+    assert_eq!((d.jump_limit, d.max_jump_db), (true, 6.0));
+    assert_eq!(topctl_android::jump_limit_range_db(), [1.0, 30.0]);
 }
 
 #[test]
