@@ -2,6 +2,19 @@
 
 All notable changes to Top Control. Versions follow [Semantic Versioning](https://semver.org); until 1.0, a minor version may break the CLI's JSON output or the app's settings file.
 
+## Unreleased
+
+### Android app (Top Control for Android)
+
+- A sideloadable app for the E50 II on Android 10 or later (arm64), tested on a OnePlus 15 with Android 17. Jetpack Compose with Material 3, dynamic color and dark mode.
+- Status, volume (slider, steps, and a saved floor and ceiling the app never goes past), mute, standby, input, output and PEQ preset. Every write goes through the same guards as the desktop (`topctl-device` through UniFFI); the app does the USB I/O and never touches the DFU or media-key interfaces.
+- Volume keys step the DAC by 0.5 dB while media plays through the E50 II, in the foreground, in the background and with the screen off (a `connectedDevice` foreground service with a media session). They follow the media route: with media on Bluetooth or elsewhere, they move that volume as usual.
+- Media volume is held at its maximum on the E50 II, after first lowering the DAC by the same amount so nothing gets louder.
+- An About screen with help, the known gaps and the open-source licenses of everything the app ships.
+- Release APK (`topcontrol-android-aarch64.apk`) built on every tag with Rust in release mode, signed with the release key (v2 and v3) plus an APK Signature Scheme v3.2 hybrid signature (RSA and ML-DSA-87) for Android 17 and later, checked against the pinned key fingerprints in CI, and attached to the release with a `.sha256` and both minisign signatures. Its versionName is the workspace version and its versionCode (X*10000 + Y*100 + Z) rises with every release; a tag build fails if the APK doesn't match the tag. See docs/android-release.md.
+
+Known limitations: while the music app is on screen the volume keys change media volume; OEM Quick Settings sliders move media volume; OxygenOS only lets the app change media volume while it's focused; the media session reports PLAYING although it plays nothing (a workaround); the first press after 30 s idle is slower. The first release-signed APK won't install over a debug build: uninstall that once.
+
 ## v0.5.0 (2026-12-07)
 
 The first release: a CLI (Linux, macOS and Windows) and a desktop app (Linux and Windows, plus a macOS preview) for TOPPING DACs, tested with the E50 II on firmware 1.69.

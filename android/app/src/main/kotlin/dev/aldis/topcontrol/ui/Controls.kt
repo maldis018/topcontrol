@@ -72,7 +72,7 @@ fun StatusCard(view: SessionView, enabled: Enabled, onConnect: () -> Unit) {
 }
 
 @Composable
-private fun statusText(status: Status): String = stringResource(
+internal fun statusText(status: Status): String = stringResource(
     when (status) {
         Status.NO_DEVICE -> R.string.status_no_device
         Status.NEEDS_PERMISSION -> R.string.status_needs_permission

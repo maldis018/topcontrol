@@ -1,0 +1,23 @@
+# cargo-about's settings for the Rust crates in topctl-android's dependency graph
+# (android/app/build.gradle.kts runs it with the Android target, which the
+# build passes as --target; run by hand, add --target aarch64-linux-android).
+#
+# A crate under a license that isn't listed here fails the build: read it,
+# then add its SPDX id. The ids are the ones in crates.io's metadata for the
+# crates the app uses today.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MPL-2.0",
+    "Unicode-3.0",
+]
+
+# Top Control's own crates (publish = false) have no license file of their own,
+# only the repository's LICENSE-MIT and LICENSE-APACHE, which the app lists
+# separately.
+private = { ignore = true }
+
+# What isn't in the library: build scripts, tests and benchmarks.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
