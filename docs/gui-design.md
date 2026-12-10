@@ -75,7 +75,7 @@ Rules:
 
 - New crate `crates/topcontrol`.
 - A device thread owns the `Session` and handles discovery, reconnects after unplugging, and standby (the HID channel stays up in standby). It sends events to the UI and takes commands back.
-- Writes go through the same `Session::write` and safety checks as the CLI. The safety rules (6 dB jump guard; DAC mode and high level need mute first) live in `topctl_device::guard`, shared by the CLI and the GUI.
+- Writes go through the same `Session::write` and safety checks as the CLI. The safety rules (the jump guard; DAC mode and high level need mute first) live in `topctl_device::guard`, shared by the CLI and the GUI. The jump guard takes its limit from the caller: the CLI always passes 6 dB, the GUI the user's setting (`Limits::max_raise`), the same value its volume planning in `topctl_device::volume` uses.
 - Each confirmed write takes about 200 ms (snapshot read, echo, snapshot read). Key repeat (every 40 ms on KDE) and fast scrolling are faster than that, so the device thread coalesces queued volume steps into one write (G0).
 - The workspace forbids unsafe code, but the code `slint!` generates carries `#[allow(unsafe_code)]`, so the GUI crate sets `unsafe_code = "deny"` instead of inheriting `forbid`.
 - The GUI and the CLI can each hold their own session at once (tested 2026-12-05: two `watch` sessions, one on the since-removed hidraw backend and one on hidapi, ran for 30 s while a third client read and wrote; both saw every change). No IPC between them is needed.
@@ -92,7 +92,10 @@ Tested on 2026-12-05: there are three volume stages before the amp, and the OS c
    - Keys the app doesn't take over still move the OS volume: on KDE, Shift+Volume Up and Down (1% steps). With the rule above, Shift+Down becomes a small DAC step down and Shift+Up does nothing. Taking over the Shift variants too is an option.
 4. **On-screen display:** the OS volume popup would always say 100%, so the app shows its own popup with the DAC volume (on KDE, Plasma's popup if it's available to apps).
 5. **Live updates:** remote and key changes show at once, from the DAC's change reports.
-6. **Safety:** the 6 dB jump guard and a user-set volume ceiling apply to every change the app makes, keys included. DAC mode and high output level still require mute first.
+6. **Safety:** the jump guard and a user-set volume ceiling apply to every change the app makes, keys included. DAC mode and high output level still require mute first.
+   - **Jump limit:** Settings, Volume safety: "Raise the volume by at most N dB at a time", on at 6 dB by default. N is 1 to 30 dB in 0.5 dB steps (1 dB is the least that still allows a raise below -50 dB, where the scale's steps are 1 dB). A number out of range is put back and the field says so. Saved in `gui.toml` `[limits]` as `jump_limit` and `max_jump_db`; files from before load with it on at 6 dB.
+   - Turning the switch off doesn't turn the limit off: it opens a dialog ("Turn off the volume jump limit?") whose default is Cancel (Enter, Escape and closing the window all cancel). Only "Turn off" does, and while it's off Settings says so in the warning color. The number is kept for when it's turned back on, which needs no dialog. The ceiling still holds with the limit off, so the worst case is one change to the ceiling.
+   - The controls are disabled until the first connection has set the limits, so changing them can't stand in for the first-run ceiling (the level the DAC is at).
 7. **First-run setup:** a short gain-staging guide (OS 100%, DAC low output level, amp low gain, set the amp once with the DAC at about -30 dB).
 
 ### Scenes

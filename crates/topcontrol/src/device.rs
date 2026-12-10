@@ -27,14 +27,16 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Every DAC write the app makes goes through here, so the log at the
 /// default level keeps a record of what was written and what came of it.
+/// `max_raise` is the user's jump limit (`Limits::max_raise`).
 fn write(
     s: &Session,
     cur: &Settings,
     setting: Setting,
     value: i32,
+    max_raise: Option<f64>,
     timeout: Duration,
 ) -> Result<topctl_device::WriteOutcome, GuardedError> {
-    let r = guard::write(s, cur, setting, value, Some(guard::MAX_JUMP_DB), timeout);
+    let r = guard::write(s, cur, setting, value, max_raise, timeout);
     match &r {
         Ok(_) => info!(?setting, value, "write"),
         Err(e) => warn!(?setting, value, "write refused or failed: {e}"),
@@ -66,7 +68,7 @@ pub enum Cmd {
     // Sent only by the Linux OS-volume hold (ctl.rs).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     LowerBy(f64, Sender<Result<()>>),
-    Limits(Limits),
+    Limits(LimitsChange),
     StepSize(i32),
     /// logind: the system is about to sleep / has woken.
     // Sent by logind (Linux) and the Unix test socket only.
@@ -75,6 +77,17 @@ pub enum Cmd {
     #[cfg_attr(not(unix), allow(dead_code))]
     Wake,
     Quit,
+}
+
+/// A change to the user's limits from the UI.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LimitsChange {
+    /// New floor and ceiling (the ruler's markers).
+    Markers { floor_db: f64, ceiling_db: f64 },
+    /// Jump limit on at this many dB (also a new number while on).
+    JumpOn(f64),
+    /// Jump limit off; the number is kept for turning it back on.
+    JumpOff,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -258,8 +271,8 @@ impl Dev {
                     Ok(Msg::Cmd(Cmd::LowerBy(_, reply))) => {
                         let _ = reply.send(Err(anyhow!("DAC not connected")));
                     }
-                    Ok(Msg::Cmd(Cmd::Limits(l))) => {
-                        self.state.limits = Some(l.normalized());
+                    Ok(Msg::Cmd(Cmd::Limits(c))) => {
+                        self.change_limits(c);
                         self.publish();
                     }
                     Ok(Msg::Cmd(Cmd::StepSize(n))) => self.step = n,
@@ -322,6 +335,16 @@ impl Dev {
         self.state.limits.unwrap_or_default()
     }
 
+    fn change_limits(&mut self, c: LimitsChange) {
+        match changed_limits(self.state.limits, c) {
+            Some(l) => {
+                info!(?l, "volume limits changed");
+                self.state.limits = Some(l);
+            }
+            None => warn!(?c, "jump limit change before the first connection; ignored"),
+        }
+    }
+
     fn serve(&mut self, s: &Session, live: &Liveness) -> Result<Exit> {
         let mut dirty = false;
         loop {
@@ -359,7 +382,7 @@ impl Dev {
                         Cmd::Sleep => return Ok(Exit::Sleep),
                         // A session from before the sleep is stale: start over.
                         Cmd::Wake => return Err(anyhow!("system resumed; reconnecting")),
-                        Cmd::Limits(l) => self.state.limits = Some(l.normalized()),
+                        Cmd::Limits(c) => self.change_limits(c),
                         Cmd::StepSize(n) => self.step = n,
                         // Volume writes confirm the level and update the
                         // cache themselves: skip the extra snapshot so a
@@ -388,7 +411,8 @@ impl Dev {
                             if dsd_locked(setting, &cur) {
                                 self.state.set_note(DSD_LOCKED, true);
                             } else {
-                                let r = write(s, &cur, setting, value, TIMEOUT);
+                                let max_raise = self.limits().max_raise();
+                                let r = write(s, &cur, setting, value, max_raise, TIMEOUT);
                                 self.note_result(&format!("{setting:?}"), r.map(|_| ()))?;
                             }
                         }
@@ -468,7 +492,14 @@ impl Dev {
             // Show where the volume is going while the write runs.
             self.state.volume_target = Volume::from_raw(i64::from(raw)).ok().map(|v| v.db());
             self.publish();
-            let r = write(s, &cur, Setting::Volume, i32::from(raw), TIMEOUT);
+            let r = write(
+                s,
+                &cur,
+                Setting::Volume,
+                i32::from(raw),
+                lim.max_raise(),
+                TIMEOUT,
+            );
             self.state.volume_target = None;
             let confirmed = r
                 .as_ref()
@@ -496,7 +527,7 @@ impl Dev {
             ),
             Some(Limit::Jump) => format!(
                 "Raised by at most {} dB per step; drag again to go further.",
-                guard::MAX_JUMP_DB
+                lim.max_jump_db
             ),
             None => String::new(),
         };
@@ -540,7 +571,7 @@ impl Dev {
             } else {
                 e.value
             };
-            match write(s, &cur, e.field.setting(), value, TIMEOUT) {
+            match write(s, &cur, e.field.setting(), value, lim.max_raise(), TIMEOUT) {
                 Ok(_) => {}
                 Err(GuardedError::Session(topctl_device::SessionError::Disconnected(m))) => {
                     return Err(anyhow!(m));
@@ -586,6 +617,39 @@ impl Intent {
     }
 }
 
+/// The limits after a change from the UI, normalized, or `None` if the
+/// change can't apply yet. Markers set before the first connection become
+/// the limits (no first-run ceiling then, as the user chose one). A jump
+/// change needs limits to exist: the UI disables the jump controls until
+/// then, so the first-run ceiling still comes from the DAC.
+fn changed_limits(current: Option<Limits>, c: LimitsChange) -> Option<Limits> {
+    let base = match (current, c) {
+        (Some(l), _) => l,
+        (None, LimitsChange::Markers { .. }) => Limits::default(),
+        (None, _) => return None,
+    };
+    let l = match c {
+        LimitsChange::Markers {
+            floor_db,
+            ceiling_db,
+        } => Limits {
+            floor_db,
+            ceiling_db,
+            ..base
+        },
+        LimitsChange::JumpOn(db) => Limits {
+            jump_limit: true,
+            max_jump_db: db,
+            ..base
+        },
+        LimitsChange::JumpOff => Limits {
+            jump_limit: false,
+            ..base
+        },
+    };
+    Some(l.normalized())
+}
+
 /// Flip a setting from a fresh snapshot. If the write finds the target
 /// already set (the snapshot the toggle was computed from was stale, seen
 /// once on the device), read again and flip from the new value, once.
@@ -596,7 +660,8 @@ fn toggle(
 ) -> Result<(), GuardedError> {
     for attempt in 0..2 {
         let cur = s.get_settings(TIMEOUT)?;
-        let out = write(s, &cur, setting, flip(&cur), TIMEOUT)?;
+        // Mute and standby only: the jump limit doesn't apply.
+        let out = write(s, &cur, setting, flip(&cur), None, TIMEOUT)?;
         if out.sent {
             return Ok(());
         }
@@ -620,10 +685,19 @@ fn lower_by(s: &Session, db: f64) -> Result<()> {
         to = target.db(),
         "lowering DAC before raising OS volume"
     );
-    write(s, &cur, Setting::Volume, i32::from(target.raw()), TIMEOUT)?;
+    // Quieter only, so the default jump limit never cuts it.
+    let max_raise = Some(guard::MAX_JUMP_DB);
+    write(
+        s,
+        &cur,
+        Setting::Volume,
+        i32::from(target.raw()),
+        max_raise,
+        TIMEOUT,
+    )?;
     if cur.muted {
         let now = s.get_settings(TIMEOUT)?;
-        write(s, &now, Setting::Mute, 1, TIMEOUT)?;
+        write(s, &now, Setting::Mute, 1, max_raise, TIMEOUT)?;
     }
     let fresh = s.get_settings(TIMEOUT)?;
     if fresh.volume.db() > cur.volume.db() - db + 1e-9 {
@@ -661,4 +735,64 @@ fn apply_change(s: &mut Settings, c: &Change) -> bool {
         _ => return false,
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved() -> Limits {
+        Limits {
+            floor_db: -60.0,
+            ceiling_db: -10.0,
+            jump_limit: true,
+            max_jump_db: 3.0,
+        }
+    }
+
+    #[test]
+    fn markers_keep_the_jump_limit() {
+        let off = Limits {
+            jump_limit: false,
+            ..saved()
+        };
+        let l = changed_limits(
+            Some(off),
+            LimitsChange::Markers {
+                floor_db: -70.0,
+                ceiling_db: -15.0,
+            },
+        )
+        .unwrap();
+        assert_eq!((l.floor_db, l.ceiling_db), (-70.0, -15.0));
+        assert_eq!((l.jump_limit, l.max_jump_db), (false, 3.0));
+    }
+
+    #[test]
+    fn jump_changes_keep_the_markers_and_the_number() {
+        let off = changed_limits(Some(saved()), LimitsChange::JumpOff).unwrap();
+        assert_eq!(off.max_raise(), None);
+        assert_eq!((off.ceiling_db, off.max_jump_db), (-10.0, 3.0));
+        let on = changed_limits(Some(off), LimitsChange::JumpOn(off.max_jump_db)).unwrap();
+        assert_eq!(on.max_raise(), Some(3.0));
+        let snapped = changed_limits(Some(on), LimitsChange::JumpOn(12.3)).unwrap();
+        assert_eq!(snapped.max_raise(), Some(12.5));
+        let held = changed_limits(Some(on), LimitsChange::JumpOn(90.0)).unwrap();
+        assert_eq!(held.max_raise(), Some(30.0));
+    }
+
+    #[test]
+    fn before_the_first_connection_only_markers_apply() {
+        assert_eq!(changed_limits(None, LimitsChange::JumpOff), None);
+        assert_eq!(changed_limits(None, LimitsChange::JumpOn(3.0)), None);
+        let l = changed_limits(
+            None,
+            LimitsChange::Markers {
+                floor_db: -70.0,
+                ceiling_db: -30.0,
+            },
+        )
+        .unwrap();
+        assert_eq!(l.max_raise(), Some(guard::MAX_JUMP_DB));
+    }
 }

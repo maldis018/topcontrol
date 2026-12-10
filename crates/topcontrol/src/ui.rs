@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use topctl_device::volume::{JUMP_MAX_DB, JUMP_MIN_DB};
 use topctl_proto::command::{
     AUTO_POWER_TIMEOUTS, DIM_SCREEN_TIMEOUTS, DSD_FILTER_NAMES, PCM_FILTER_NAMES,
 };
@@ -11,12 +12,13 @@ use topctl_proto::types::OptionMask;
 use topctl_proto::types::{DecodeMode, OutputLevel, Polarity};
 use tracing::warn;
 
-use crate::{Choice, Dac, MainWindow, SceneDialog, SettingsWindow, Snap};
+use crate::{Choice, Dac, JumpOffDialog, MainWindow, SceneDialog, SettingsWindow, Snap};
 
 pub struct Windows {
     pub main: MainWindow,
     pub settings: SettingsWindow,
     pub scene: SceneDialog,
+    pub jump_off: JumpOffDialog,
 }
 
 thread_local! {
@@ -94,6 +96,15 @@ pub fn show_settings() {
     });
 }
 
+/// Ask before turning the jump limit off (the Settings switch).
+pub fn show_jump_off() {
+    with(|w| {
+        if let Err(e) = w.jump_off.show() {
+            warn!("show jump-limit dialog: {e}");
+        }
+    });
+}
+
 pub fn quit() {
     let _ = slint::invoke_from_event_loop(|| {
         let _ = slint::quit_event_loop();
@@ -158,6 +169,11 @@ fn apply(g: &Dac, snap: &Snap) {
     let lim = d.limits.unwrap_or_default();
     g.set_ceiling_db(lim.ceiling_db as f32);
     g.set_floor_db(lim.floor_db as f32);
+    g.set_jump_known(d.limits.is_some());
+    g.set_jump_enabled(lim.jump_limit);
+    g.set_jump_db(lim.max_jump_db as f32);
+    g.set_jump_min(JUMP_MIN_DB as f32);
+    g.set_jump_max(JUMP_MAX_DB as f32);
     g.set_keys_enabled(snap.prefs.volume_keys);
     g.set_key_step_index(i32::from(snap.prefs.key_step.clamp(1, 2)) - 1);
     g.set_hold_enabled(snap.prefs.hold_os_volume);

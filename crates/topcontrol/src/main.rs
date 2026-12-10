@@ -66,9 +66,8 @@ use topctl_proto::{Setting, Settings};
 use tracing::{info, warn};
 
 use config::{Config, Prefs};
-use device::{Cmd, DacState, Link};
+use device::{Cmd, DacState, LimitsChange, Link};
 use scenes::{Field, Scene};
-use topctl_device::volume::Limits;
 
 slint::include_modules!();
 
@@ -332,15 +331,13 @@ fn wire(g: &Dac) {
     g.on_toggle_mute(|| app().send(Cmd::ToggleMute));
     g.on_toggle_power(|| app().send(Cmd::TogglePower));
     g.on_limits_changed(|floor, ceiling| {
-        let l = Limits {
+        app().send(Cmd::Limits(LimitsChange::Markers {
             floor_db: f64::from(floor),
             ceiling_db: f64::from(ceiling),
-            ..Limits::default()
-        }
-        .normalized();
-        info!(?l, "volume limits changed");
-        app().send(Cmd::Limits(l));
+        }));
     });
+    g.on_jump_set(|db| app().send(Cmd::Limits(LimitsChange::JumpOn(f64::from(db)))));
+    g.on_ask_jump_off(ui::show_jump_off);
     g.on_set(|key, i| match ui_setting(&key, i) {
         Some((setting, value)) => app().send(Cmd::Set(setting, value)),
         None => warn!(%key, i, "unknown UI setting"),
@@ -659,6 +656,7 @@ fn main() -> Result<()> {
     let settings = SettingsWindow::new()?;
     settings.set_version(display_version().into());
     let scene = SceneDialog::new()?;
+    let jump_off = JumpOffDialog::new()?;
     wire(&main.global::<Dac>());
     wire(&settings.global::<Dac>());
     wire(&scene.global::<Dac>());
@@ -704,18 +702,47 @@ fn main() -> Result<()> {
         });
     }
     {
+        // Both ways of closing Settings save (or put back) a number typed
+        // in the jump-limit field but not yet committed.
         let weak = settings.as_weak();
         settings.on_close_requested(move || {
             if let Some(s) = weak.upgrade() {
+                s.invoke_commit_jump();
                 let _ = s.hide();
             }
         });
-        settings
-            .window()
-            .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+        let weak = settings.as_weak();
+        settings.window().on_close_requested(move || {
+            if let Some(s) = weak.upgrade() {
+                s.invoke_commit_jump();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
         scene
             .window()
             .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+        // Closing the jump-limit dialog is a Cancel: the limit stays on.
+        jump_off.window().on_close_requested(|| {
+            info!("jump limit: turning off cancelled");
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    {
+        let weak = jump_off.as_weak();
+        jump_off.on_confirm(move || {
+            if let Some(d) = weak.upgrade() {
+                let _ = d.hide();
+            }
+            info!("jump limit: turning off confirmed");
+            app().send(Cmd::Limits(LimitsChange::JumpOff));
+        });
+        let weak = jump_off.as_weak();
+        jump_off.on_cancel(move || {
+            if let Some(d) = weak.upgrade() {
+                let _ = d.hide();
+            }
+            info!("jump limit: turning off cancelled");
+        });
     }
     {
         let weak = scene.as_weak();
@@ -735,6 +762,7 @@ fn main() -> Result<()> {
         main: main.clone_strong(),
         settings,
         scene,
+        jump_off,
     });
     #[cfg(any(windows, target_os = "macos"))]
     accent::watch();

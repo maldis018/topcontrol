@@ -29,6 +29,7 @@ fn fill(g: &Dac) {
     g.set_volume_db(-7.5);
     g.set_ceiling_db(-7.5);
     g.set_floor_db(-60.0);
+    g.set_jump_known(true);
     g.set_input(0);
     g.set_output(2);
     g.set_peq(0);
@@ -72,7 +73,7 @@ fn main() {
     win.dispatch_event(WindowEvent::ScaleFactorChanged {
         scale_factor: scale,
     });
-    let shots: [(&str, &str, f32, f32, bool); 7] = [
+    let shots: [(&str, &str, f32, f32, bool); 9] = [
         ("main", "main-dark.png", 720.0, 480.0, true),
         ("main", "main-light.png", 720.0, 480.0, false),
         ("main", "main-narrow-dark.png", 420.0, 640.0, true),
@@ -87,6 +88,15 @@ fn main() {
             true,
         ),
         ("scene", "scene-dialog-light.png", 380.0, 470.0, false),
+        // The jump limit turned off, and the dialog asked first.
+        (
+            "settings-jump-off",
+            "settings-jump-off-light.png",
+            520.0,
+            640.0,
+            false,
+        ),
+        ("jump-off", "jump-off-dialog-dark.png", 420.0, 190.0, true),
     ];
     for (which, name, lw, lh, dark) in shots {
         let (w, h) = ((lw * scale) as u32, (lh * scale) as u32);
@@ -112,10 +122,21 @@ fn main() {
                 save(&win, w, h, &path);
                 ui.hide().ok();
             }
-            "settings" | "settings-macos" => {
+            "jump-off" => {
+                let ui = JumpOffDialog::new().expect("jump-off");
+                ui.global::<Palette>().set_color_scheme(scheme);
+                ui.show().expect("show");
+                save(&win, w, h, &path);
+                ui.hide().ok();
+            }
+            "settings" | "settings-macos" | "settings-jump-off" => {
                 let ui = SettingsWindow::new().expect("settings");
                 ui.global::<Palette>().set_color_scheme(scheme);
                 fill(&ui.global::<Dac>());
+                if which == "settings-jump-off" {
+                    ui.global::<Dac>().set_jump_enabled(false);
+                    ui.global::<Dac>().set_jump_db(4.5);
+                }
                 if which == "settings-macos" {
                     // macOS and Windows: start at login and updates, but no
                     // volume keys or OS-volume hold (ui::apply).

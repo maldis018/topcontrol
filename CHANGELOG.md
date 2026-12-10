@@ -17,6 +17,10 @@ All notable changes to Top Control. Versions follow [Semantic Versioning](https:
 
 Known limitations: while the music app is on screen the volume keys change media volume; OEM Quick Settings sliders move media volume; OxygenOS only lets the app change media volume while it's focused; the media session reports PLAYING although it plays nothing (a workaround); the first press after 30 s idle is slower. The first release-signed APK won't install over a debug build: uninstall that once.
 
+### Desktop app
+
+- The 6 dB volume jump limit is now a setting (Settings, Volume safety): any number from 1 to 30 dB, or off after a confirmation dialog. On at 6 dB by default and for existing settings files; the ceiling still applies when it's off. The CLI keeps its fixed 6 dB limit.
+
 ### Fixed
 
 - The app icon no longer has a light border around it, on any platform (window, Linux menus and panels, macOS Dock and Finder).

@@ -170,7 +170,7 @@ Each write is validated against a fresh settings read (ranges and the device's o
 - Commands that could reset the device, change USB mode, clear pairing, save scenes or disable the front panel are on a deny list. There is no way to send them, and no override.
 - `raw` subcommands only read.
 - Neither tool sends DFU or USB control requests. Firmware updates are out of scope for this release.
-- A volume increase of more than 6 dB in one step is refused, even when muted, because any volume write unmutes the DAC (the app caps the step instead). Switching to DAC mode (fixed full-level output) or the high output level is refused unless the DAC is muted. The CLI's `--allow-jump` overrides these three rules; the app never does. Volume writes are refused in DAC mode.
+- A volume increase of more than 6 dB in one step is refused, even when muted, because any volume write unmutes the DAC (the app caps the step instead). In the desktop app the number is a setting (1 to 30 dB, under Settings, Volume safety), and the limit can be turned off after a confirmation; the ceiling still applies either way. The CLI always uses 6 dB. Switching to DAC mode (fixed full-level output) or the high output level is refused unless the DAC is muted. The CLI's `--allow-jump` overrides these three rules; the app never does. Volume writes are refused in DAC mode.
 
 ## Workspace
 

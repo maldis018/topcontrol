@@ -1,4 +1,5 @@
-// Top Control desktop GUI: main window, Settings window and the scene dialog.
+// Top Control desktop GUI: main window, Settings window, the scene dialog
+// and the jump-limit confirmation.
 // All state lives in the `Dac` global; Rust sets it and handles the
 // callbacks. Each window has its own copy of the global, so Rust pushes
 // every update to each window.
@@ -42,6 +43,15 @@ export global Dac {
     in-out property <float> ceiling-db: -20;
     in-out property <float> floor-db: -60;
     in property <bool> volume-fixed;
+    // Jump limit (Settings window): the largest raise in one change, or
+    // off. jump-known is false until the first connection has set the
+    // limits; until then the controls are disabled, so a change here can't
+    // stand in for the first-run ceiling.
+    in property <bool> jump-known;
+    in-out property <bool> jump-enabled: true;
+    in property <float> jump-db: 6;
+    in property <float> jump-min: 1;
+    in property <float> jump-max: 30;
 
     // Right column
     in property <[Choice]> inputs: [{label: "USB", enabled: true}, {label: "Optical", enabled: true}, {label: "Coaxial", enabled: true}, {label: "Bluetooth", enabled: true}];
@@ -98,6 +108,11 @@ export global Dac {
     callback toggle-mute();
     callback toggle-power();
     callback limits-changed(float, float);
+    // Turn the jump limit on at this many dB, or change the number.
+    callback jump-set(float);
+    // The switch was turned off: ask first (JumpOffDialog). Rust turns the
+    // limit off only when the user confirms.
+    callback ask-jump-off();
     callback set(string, int);
     callback set-balance(float);
     callback prefs-changed();
@@ -798,7 +813,33 @@ export component SettingsWindow inherits Window {
     min-height: 300px;
     background: Palette.background;
     property <bool> on: Dac.connected && Dac.powered;
+    property <bool> jump-error;
+    // The saved number changed (a commit, normalized by Rust): show it, as
+    // typing in the field replaced its binding.
+    property <float> jump-saved: Dac.jump-db;
+    changed jump-saved => {
+        jump-edit.text = self.jump-saved;
+    }
     callback close-requested();
+
+    // Save the typed number if it's in range, else put the saved one back.
+    // Runs on Enter, when the field loses focus, and when the window closes
+    // (Rust calls it), so a typed number is never left showing unsaved.
+    public function commit-jump() {
+        if !Dac.jump-enabled {
+            return;
+        }
+        let t = jump-edit.text;
+        if t.is-float() && t.to-float() >= Dac.jump-min && t.to-float() <= Dac.jump-max {
+            root.jump-error = false;
+            if t.to-float() != Dac.jump-db {
+                Dac.jump-set(t.to-float());
+            }
+        } else {
+            root.jump-error = true;
+        }
+        jump-edit.text = Dac.jump-db;
+    }
 
     VerticalLayout {
         sv := ScrollView {
@@ -865,6 +906,67 @@ export component SettingsWindow inherits Window {
                                     Dac.set("dim", self.current-index);
                                 }
                             }
+                        }
+                    }
+                }
+                GroupBox {
+                    title: "Volume safety";
+                    VerticalLayout {
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Switch {
+                                text: "Raise the volume by at most";
+                                checked <=> Dac.jump-enabled;
+                                enabled: Dac.jump-known;
+                                toggled => {
+                                    if self.checked {
+                                        Dac.jump-set(Dac.jump-db);
+                                    } else {
+                                        // Stays on until the dialog is confirmed.
+                                        self.checked = true;
+                                        Dac.ask-jump-off();
+                                    }
+                                }
+                            }
+                            jump-edit := LineEdit {
+                                width: 76px;
+                                input-type: decimal;
+                                horizontal-alignment: right;
+                                text: Dac.jump-db;
+                                enabled: Dac.jump-known && Dac.jump-enabled;
+                                accepted => {
+                                    root.commit-jump();
+                                }
+                                changed has-focus => {
+                                    if !self.has-focus {
+                                        root.commit-jump();
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "dB at a time";
+                                vertical-alignment: center;
+                                color: Palette.foreground;
+                            }
+                        }
+                        if root.jump-error: Text {
+                            text: "Enter a number from \{Dac.jump-min} to \{Dac.jump-max} dB.";
+                            font-size: 11px;
+                            color: Colors.danger;
+                        }
+                        if Dac.jump-known && !Dac.jump-enabled: Text {
+                            text: "Off: volume changes are not capped. One change can go straight to your ceiling.";
+                            wrap: word-wrap;
+                            font-size: 11px;
+                            color: Colors.warning;
+                        }
+                        Text {
+                            text: Dac.jump-known ? "Each change, from keys, scroll, the slider or a scene, raises the volume by no more than this. Your ceiling still applies." : "Connect the DAC once to change this.";
+                            wrap: word-wrap;
+                            font-size: 11px;
+                            color: Colors.tick;
                         }
                     }
                 }
@@ -1067,6 +1169,61 @@ export component SceneDialog inherits Window {
                 enabled: root.name != "";
                 clicked => {
                     root.save();
+                }
+            }
+        }
+    }
+}
+
+// Asked before the jump limit is turned off. Cancel is the default: Enter
+// and Escape cancel, and closing the window counts as Cancel (Rust).
+export component JumpOffDialog inherits Window {
+    title: "Turn off the jump limit";
+    icon: @image-url("../../../assets/icon.svg");
+    preferred-width: 420px;
+    min-width: 320px;
+    background: Palette.background;
+    callback confirm();
+    callback cancel();
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape || e.text == Key.Return {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: "Turn off the volume jump limit?";
+                font-size: 15px;
+                font-weight: 600;
+                color: Palette.foreground;
+            }
+            Text {
+                text: "Volume changes will no longer be capped. One change, such as dragging the slider to the top, can go straight to your ceiling. Sudden loud jumps can hurt your hearing and your equipment.";
+                wrap: word-wrap;
+                color: Palette.foreground;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Button {
+                    text: "Cancel";
+                    primary: true;
+                    clicked => {
+                        root.cancel();
+                    }
+                }
+                Button {
+                    text: "Turn off";
+                    clicked => {
+                        root.confirm();
+                    }
                 }
             }
         }

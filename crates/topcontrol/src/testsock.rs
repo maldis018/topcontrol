@@ -6,7 +6,10 @@
 //!
 //! Commands: `state`, `step N`, `volume DB`, `mute`, `power`,
 //! `set KEY INDEX` (the keys `Dac.set` takes), `balance DB`,
-//! `limits FLOOR CEILING`, `scene-save NAME FIELDS` (FIELDS: letters
+//! `limits FLOOR CEILING`, `jump DB` (turn the jump limit on at DB, as the
+//! Settings switch and number field do), `jump-off` (open the confirmation,
+//! as turning the switch off does), `jump-off-confirm`, `jump-off-cancel`,
+//! `scene-save NAME FIELDS` (FIELDS: letters
 //! v i o p f b l d for volume, input, output, PEQ, filters, balance,
 //! polarity, display), `scene-apply N`, `scene-delete N`,
 //! `prefs KEYS(0|1) STEP(1|2) HOLD(0|1)`, `sleep`, `wake`, `show`, `hide`, `settings`,
@@ -98,6 +101,13 @@ fn run(line: &str) -> Result<String> {
             let c: f32 = arg(&mut it, "CEILING")?;
             ui::with(move |w| w.main.global::<Dac>().invoke_limits_changed(f, c));
         }
+        "jump" => {
+            let db: f32 = arg(&mut it, "DB")?;
+            ui::with(move |w| w.settings.global::<Dac>().invoke_jump_set(db));
+        }
+        "jump-off" => ui::with(|w| w.settings.global::<Dac>().invoke_ask_jump_off()),
+        "jump-off-confirm" => ui::with(|w| w.jump_off.invoke_confirm()),
+        "jump-off-cancel" => ui::with(|w| w.jump_off.invoke_cancel()),
         "scene-save" => {
             let name: String = arg(&mut it, "NAME")?;
             let fields: String = arg(&mut it, "FIELDS")?;
@@ -157,11 +167,15 @@ fn state() -> String {
     let snap = app().snap.lock().expect("snap").clone();
     let lim = snap.dac.limits.unwrap_or_default();
     let mut out = format!(
-        "status={:?} note={:?} limits={}..{} keys={:?} hold={:?} prefs={:?}",
+        "status={:?} note={:?} limits={}..{} jump={} keys={:?} hold={:?} prefs={:?}",
         snap.status(),
         snap.dac.note,
         lim.floor_db,
         lim.ceiling_db,
+        match lim.max_raise() {
+            Some(db) => format!("{db}"),
+            None => format!("off({})", lim.max_jump_db),
+        },
         snap.audio.keys,
         snap.audio.hold,
         snap.prefs
