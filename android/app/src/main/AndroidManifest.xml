@@ -1,16 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- The app talks to the DAC over USB host mode only. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
 
+    <!-- The volume keys' foreground service (keys/KeyService.kt). Its type's
+         runtime prerequisite is the USB permission for the DAC. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".TopControlApp"
         android:allowBackup="false"
-        android:icon="@android:drawable/ic_lock_silent_mode_off"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight">
+        android:theme="@style/Theme.TopControl">
+
+        <!--
+            androidx.profileinstaller (pulled in by Compose) declares an
+            exported receiver that lets other apps trigger profile work. It is
+            removed so that no other app can. The library's startup
+            initializer still installs the libraries' own profiles. The
+            merged-manifest check (scripts/safety-grep.sh) keeps the receiver
+            out.
+        -->
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
 
         <!--
             The only exported component (scripts/safety-grep.sh checks the
@@ -33,5 +54,15 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/device_filter" />
         </activity>
+
+        <!--
+            Holds the media session that takes the volume keys in the
+            background. Not exported and no intent filter: only the app
+            starts it, and it takes no commands.
+        -->
+        <service
+            android:name=".keys.KeyService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>

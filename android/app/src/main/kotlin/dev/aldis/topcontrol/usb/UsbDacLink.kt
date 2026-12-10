@@ -8,6 +8,10 @@ import dev.aldis.topcontrol.ffi.Device
 import dev.aldis.topcontrol.ffi.DeviceEvent
 import dev.aldis.topcontrol.ffi.DeviceListener
 import dev.aldis.topcontrol.ffi.DeviceState
+import dev.aldis.topcontrol.ffi.Input
+import dev.aldis.topcontrol.ffi.Output
+import dev.aldis.topcontrol.ffi.PeqPreset
+import dev.aldis.topcontrol.ffi.SettingOutcome
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.ffi.VolumeOutcome
 import dev.aldis.topcontrol.session.DacLink
@@ -87,6 +91,20 @@ class UsbDacLink private constructor(
     override fun connect(): DeviceState = device.connect()
 
     override fun volumeStep(steps: Int, limits: VolumeLimits): VolumeOutcome = device.volumeStep(steps, limits)
+
+    override fun setVolumeDb(db: Double, limits: VolumeLimits): VolumeOutcome = device.setVolumeDb(db, limits)
+
+    override fun setMuted(muted: Boolean): SettingOutcome = device.setMuted(muted)
+
+    override fun setPower(on: Boolean): SettingOutcome = device.setPower(on)
+
+    override fun setInput(input: Input): SettingOutcome = device.setInput(input)
+
+    override fun setOutput(output: Output): SettingOutcome = device.setOutput(output)
+
+    override fun setPeqPreset(preset: PeqPreset): SettingOutcome = device.setPeqPreset(preset)
+
+    override fun lowerVolumeBy(db: Double): VolumeOutcome = device.lowerVolumeBy(db)
 
     override fun close() {
         if (!lifecycle.close()) {

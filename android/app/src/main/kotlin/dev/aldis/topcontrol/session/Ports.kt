@@ -1,6 +1,10 @@
 package dev.aldis.topcontrol.session
 
 import dev.aldis.topcontrol.ffi.DeviceState
+import dev.aldis.topcontrol.ffi.Input
+import dev.aldis.topcontrol.ffi.Output
+import dev.aldis.topcontrol.ffi.PeqPreset
+import dev.aldis.topcontrol.ffi.SettingOutcome
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.ffi.VolumeOutcome
 
@@ -36,6 +40,21 @@ interface DacLink {
     fun connect(): DeviceState
 
     fun volumeStep(steps: Int, limits: VolumeLimits): VolumeOutcome
+
+    fun setVolumeDb(db: Double, limits: VolumeLimits): VolumeOutcome
+
+    fun setMuted(muted: Boolean): SettingOutcome
+
+    fun setPower(on: Boolean): SettingOutcome
+
+    fun setInput(input: Input): SettingOutcome
+
+    fun setOutput(output: Output): SettingOutcome
+
+    fun setPeqPreset(preset: PeqPreset): SettingOutcome
+
+    /** At least [db] quieter, not held by the floor; mute stays as it was. */
+    fun lowerVolumeBy(db: Double): VolumeOutcome
 
     /** Ends the session and gives the USB interface back. Idempotent. */
     fun close()

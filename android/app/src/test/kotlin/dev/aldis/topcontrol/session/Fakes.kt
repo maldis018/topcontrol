@@ -9,6 +9,7 @@ import dev.aldis.topcontrol.ffi.Output
 import dev.aldis.topcontrol.ffi.OutputLevel
 import dev.aldis.topcontrol.ffi.PeqPreset
 import dev.aldis.topcontrol.ffi.Polarity
+import dev.aldis.topcontrol.ffi.SettingOutcome
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.ffi.VolumeOutcome
 
@@ -113,8 +114,18 @@ class FakeGate : UsbGate {
 class FakeLink(val target: DacTarget, val events: LinkEvents) : DacLink {
     var connectResult: () -> DeviceState = { state(-30.0) }
     var stepResult: (Int) -> VolumeOutcome = { steps -> VolumeOutcome(volumeDb = -30.0 + steps * 0.5, sent = true, limited = null) }
+    var lowerResult: (Double) -> VolumeOutcome = { db -> VolumeOutcome(volumeDb = -30.0 - db, sent = true, limited = null) }
     val steps = mutableListOf<Int>()
+    val lowered = mutableListOf<Double>()
     val limitsSeen = mutableListOf<VolumeLimits>()
+
+    /** Every write after a step, as the bridge was asked for it: "volume -30.0", "muted true", "input Usb". */
+    val writes = mutableListOf<String>()
+
+    /** Thrown by every write after it is recorded in [writes], as the bridge does when it refuses or fails. */
+    var writeFailure: Throwable? = null
+    var settingSent = true
+    var volumeResult: (Double) -> VolumeOutcome = { db -> VolumeOutcome(volumeDb = db, sent = true, limited = null) }
     var closed = 0
         private set
 
@@ -124,6 +135,34 @@ class FakeLink(val target: DacTarget, val events: LinkEvents) : DacLink {
         this.steps += steps
         limitsSeen += limits
         return stepResult(steps)
+    }
+
+    override fun setVolumeDb(db: Double, limits: VolumeLimits): VolumeOutcome {
+        limitsSeen += limits
+        return write("volume $db") { volumeResult(db) }
+    }
+
+    override fun setMuted(muted: Boolean) = setting("muted $muted")
+
+    override fun setPower(on: Boolean) = setting("power $on")
+
+    override fun setInput(input: Input) = setting("input ${input::class.simpleName}")
+
+    override fun setOutput(output: Output) = setting("output ${output::class.simpleName}")
+
+    override fun setPeqPreset(preset: PeqPreset) = setting("peq ${preset::class.simpleName}")
+
+    private fun setting(what: String) = write(what) { SettingOutcome(sent = settingSent) }
+
+    private fun <T> write(what: String, result: () -> T): T {
+        writes += what
+        writeFailure?.let { throw it }
+        return result()
+    }
+
+    override fun lowerVolumeBy(db: Double): VolumeOutcome {
+        lowered += db
+        return lowerResult(db)
     }
 
     override fun close() {
@@ -137,7 +176,11 @@ class FakeFactory : LinkFactory {
     var failOpen: Throwable? = null
     var setUp: (FakeLink) -> Unit = {}
 
+    /** Runs as each open starts, before it can fail: what happens "during" the open. */
+    var whileOpening: () -> Unit = {}
+
     override fun open(target: DacTarget, events: LinkEvents): DacLink {
+        whileOpening()
         failOpen?.let { throw it }
         return FakeLink(target, events).also {
             setUp(it)
