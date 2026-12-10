@@ -91,8 +91,23 @@
     <!-- About -->
     <string name="about_title">About</string>
     <string name="about_version">Version %1$s</string>
-    <string name="about_unofficial">An unofficial app for TOPPING DACs, tested with the E50 II. It is not made or endorsed by TOPPING.</string>
+    <string name="about_tagline">An unofficial app for TOPPING DACs, tested with the E50 II.</string>
+    <string name="about_device_title">Device and connection</string>
     <string name="about_license">Top Control is free software, dual-licensed under MIT or Apache-2.0, at your option.</string>
-    <string name="about_libraries">It uses AndroidX, Jetpack Compose and JNA, under the Apache License 2.0.</string>
+    <string name="about_disclaimer">It is not made or endorsed by TOPPING.</string>
     <string name="about_repository">Source code on GitHub</string>
+    <string name="about_licenses_button">Open source licenses</string>
+    <string name="about_expand">Show</string>
+    <string name="about_collapse">Hide</string>
+
+    <!-- Open source licenses -->
+    <string name="licenses_title">Open source licenses</string>
+    <string name="licenses_intro">Top Control is built on these components, each used under its own license. The full texts are in the app and need no connection.</string>
+    <string name="licenses_load_failed">The license list could not be read from the app: %1$s</string>
+    <string name="licenses_section_app">Top Control</string>
+    <string name="licenses_section_android">Android libraries (%1$d)</string>
+    <string name="licenses_section_rust">Rust crates (%1$d)</string>
+    <string name="licenses_item_summary">%1$s, %2$s</string>
+    <string name="licenses_version">Version %1$s</string>
+    <string name="licenses_license_label">License: %1$s</string>
 </resources>

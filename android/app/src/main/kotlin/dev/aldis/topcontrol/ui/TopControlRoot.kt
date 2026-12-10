@@ -15,9 +15,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.io.IOException
 
-private enum class Screen { MAIN, LIMITS, ABOUT }
+private enum class Screen { MAIN, LIMITS, ABOUT, LICENSES }
 
-/** The app's screens: the everyday controls, the limits editor and About. */
+/** The app's screens: the everyday controls, the limits editor, About and its open-source licenses. */
 @Composable
 fun TopControlRoot(session: SessionOwner, limitsStore: LimitsStore, views: StateFlow<SessionView>) {
     val view by views.collectAsStateWithLifecycle()
@@ -57,6 +57,11 @@ fun TopControlRoot(session: SessionOwner, limitsStore: LimitsStore, views: State
             },
             onBack = { screen = Screen.MAIN },
         )
-        Screen.ABOUT -> AboutScreen(onBack = { screen = Screen.MAIN })
+        Screen.ABOUT -> AboutScreen(
+            view = view,
+            onBack = { screen = Screen.MAIN },
+            onOpenLicenses = { screen = Screen.LICENSES },
+        )
+        Screen.LICENSES -> LicensesScreen(onBack = { screen = Screen.ABOUT })
     }
 }
