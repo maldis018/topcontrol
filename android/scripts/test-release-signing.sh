@@ -5,7 +5,8 @@
 # scripts has a case here that fails if the guard is removed.
 #
 # Usage: test-release-signing.sh APK
-#   APK is any built APK (CI uses the debug APK; it gets re-signed).
+#   APK is any built APK (CI uses the unsigned release APK; it gets
+#   re-signed).
 # Needs build-tools 37 (ANDROID_BUILD_TOOLS, default
 # $ANDROID_HOME/build-tools/37.0.0), and JDK 24 or later on PATH for
 # keytool (ML-DSA) and apksigner. Exits 1 if any case misbehaves.
