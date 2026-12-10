@@ -399,7 +399,14 @@ impl Core {
                 }
                 Plan::Write { raw, limited } => (raw, limited.or(cut)),
             };
-            let out = guard::write(s, &cur, Setting::Volume, i32::from(raw), t)?;
+            let out = guard::write(
+                s,
+                &cur,
+                Setting::Volume,
+                i32::from(raw),
+                Some(guard::MAX_JUMP_DB),
+                t,
+            )?;
             Ok(VolumeOutcome {
                 volume_db: db_of(out.after)?,
                 sent: out.sent,
@@ -423,10 +430,17 @@ impl Core {
             let target = volume::lowered_by(cur.volume, db).ok_or_else(|| {
                 DeviceError::refused(format!("the DAC can't go {db:.1} dB below {}", cur.volume))
             })?;
-            let out = guard::write(s, &cur, Setting::Volume, i32::from(target.raw()), t)?;
+            let out = guard::write(
+                s,
+                &cur,
+                Setting::Volume,
+                i32::from(target.raw()),
+                Some(guard::MAX_JUMP_DB),
+                t,
+            )?;
             if cur.muted {
                 let now = s.get_settings(t)?;
-                guard::write(s, &now, Setting::Mute, 1, t)?;
+                guard::write(s, &now, Setting::Mute, 1, Some(guard::MAX_JUMP_DB), t)?;
             }
             Ok(VolumeOutcome {
                 volume_db: db_of(out.after)?,
@@ -444,7 +458,7 @@ impl Core {
             if setting == Setting::DsdFilter && cur.output_level == ProtoOutputLevel::High {
                 return Err(DeviceError::refused(DSD_LOCKED));
             }
-            let out = guard::write(s, &cur, setting, value, t)?;
+            let out = guard::write(s, &cur, setting, value, Some(guard::MAX_JUMP_DB), t)?;
             Ok(SettingOutcome { sent: out.sent })
         })
     }

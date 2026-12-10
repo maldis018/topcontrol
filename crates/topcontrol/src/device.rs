@@ -34,7 +34,7 @@ fn write(
     value: i32,
     timeout: Duration,
 ) -> Result<topctl_device::WriteOutcome, GuardedError> {
-    let r = guard::write(s, cur, setting, value, timeout);
+    let r = guard::write(s, cur, setting, value, Some(guard::MAX_JUMP_DB), timeout);
     match &r {
         Ok(_) => info!(?setting, value, "write"),
         Err(e) => warn!(?setting, value, "write refused or failed: {e}"),

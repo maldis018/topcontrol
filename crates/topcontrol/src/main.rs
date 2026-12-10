@@ -335,6 +335,7 @@ fn wire(g: &Dac) {
         let l = Limits {
             floor_db: f64::from(floor),
             ceiling_db: f64::from(ceiling),
+            ..Limits::default()
         }
         .normalized();
         info!(?l, "volume limits changed");

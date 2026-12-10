@@ -162,9 +162,11 @@ impl From<Limits> for VolumeLimits {
 
 impl From<VolumeLimits> for Limits {
     fn from(l: VolumeLimits) -> Self {
+        // The app has no jump-limit setting yet: the default (on, 6 dB).
         Self {
             floor_db: l.floor_db,
             ceiling_db: l.ceiling_db,
+            ..Self::default()
         }
     }
 }

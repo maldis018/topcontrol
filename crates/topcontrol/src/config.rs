@@ -156,6 +156,8 @@ mod tests {
             limits: Some(Limits {
                 floor_db: -60.0,
                 ceiling_db: -7.5,
+                jump_limit: false,
+                max_jump_db: 3.0,
             }),
             scenes: vec![Scene {
                 name: "Desk".into(),
@@ -182,7 +184,8 @@ mod tests {
 
     /// A `gui.toml` as written by an existing install keeps loading: the
     /// `[limits]` field names are the file format, so renaming one in the
-    /// shared `Limits` type would make existing files fail to parse.
+    /// shared `Limits` type would make existing files fail to parse. A file
+    /// saved before the jump limit existed gets it on at 6 dB.
     #[test]
     fn limits_table_in_the_current_file_format_loads() {
         let c: Config = toml::from_str("[limits]\nfloor_db = -55.5\nceiling_db = -12.0\n").unwrap();
@@ -190,20 +193,39 @@ mod tests {
             c.limits,
             Some(Limits {
                 floor_db: -55.5,
-                ceiling_db: -12.0
+                ceiling_db: -12.0,
+                jump_limit: true,
+                max_jump_db: 6.0,
             })
+        );
+    }
+
+    /// An older version reading a file written by this one ignores keys it
+    /// doesn't know, so a downgrade keeps the floor and ceiling.
+    #[test]
+    fn unknown_limits_keys_are_ignored() {
+        let c: Config = toml::from_str(
+            "[limits]\nfloor_db = -60.0\nceiling_db = -20.0\njump_limit = false\nmax_jump_db = 3.0\nsomething_new = 1\n",
+        )
+        .unwrap();
+        let l = c.limits.unwrap();
+        assert_eq!(
+            (l.ceiling_db, l.jump_limit, l.max_jump_db),
+            (-20.0, false, 3.0)
         );
     }
 
     /// The default limits are what a config with no saved limits is
     /// treated as by callers that need a value.
     #[test]
-    fn default_limits_are_minus_60_and_minus_20() {
+    fn default_limits_are_minus_60_and_minus_20_with_a_6_db_jump_limit() {
         assert_eq!(
             Limits::default(),
             Limits {
                 floor_db: -60.0,
-                ceiling_db: -20.0
+                ceiling_db: -20.0,
+                jump_limit: true,
+                max_jump_db: 6.0,
             }
         );
     }
