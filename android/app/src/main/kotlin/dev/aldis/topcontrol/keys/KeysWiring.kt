@@ -15,7 +15,7 @@ import dev.aldis.topcontrol.session.SessionView
  *
  * Opens that keep failing ([MAX_OPEN_FAILURES] in a row) release the
  * keys, in front and in the background: the service stops, and
- * [released] tells the foreground keys to leave presses to Android, so
+ * [released] makes the keys from [volumeKeys] leave presses to Android, so
  * the user can still turn something down. [onReleased] says why. A
  * working open (CONNECTED) or a re-plug takes the keys back; the
  * service also waits for the app to be shown again.
@@ -60,4 +60,13 @@ class KeysWiring(
     }
 
     fun onVisible(visible: Boolean) = switch.onVisible(visible)
+
+    /**
+     * The volume keys, going to the DAC only while [route] says media is
+     * there ([KeysRoute]) and the keys aren't [released]. While released,
+     * a press in front isn't taken, and one reaching the remote provider
+     * goes to [elsewhere] (media volume); the route isn't checked then.
+     */
+    fun volumeKeys(writes: VolumeWrites, route: () -> Boolean, elsewhere: (direction: Int) -> Unit) =
+        VolumeKeys(writes, remote, { !released && route() }, elsewhere)
 }

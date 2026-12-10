@@ -85,9 +85,6 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
         override fun setVolumeDb(db: Double) = app.session.setVolumeDb(db)
     }
 
-    /** Key presses and bar drags, foreground and background. */
-    val keys = VolumeKeys(writes, remote, { !wiring.released && recheckRoute() }, ::adjustMedia)
-
     /** Whether the volume keys go to the DAC: the keys service's session is active only then. */
     val keysOnDac: StateFlow<Boolean> = routeOnDac.asStateFlow()
 
@@ -130,6 +127,9 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     private val wiring = KeysWiring(remote, switch, hold) { why ->
         Toast.makeText(app, app.getString(R.string.keys_released, why), Toast.LENGTH_LONG).show()
     }
+
+    /** Key presses and bar drags, foreground and background; left to Android while [wiring] has released them. */
+    val keys = wiring.volumeKeys(writes, ::recheckRoute, ::adjustMedia)
 
     init {
         app.registerActivityLifecycleCallbacks(this)

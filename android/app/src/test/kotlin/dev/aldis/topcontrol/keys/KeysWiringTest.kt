@@ -1,5 +1,6 @@
 package dev.aldis.topcontrol.keys
 
+import android.view.KeyEvent
 import dev.aldis.topcontrol.ffi.VolumeLimits
 import dev.aldis.topcontrol.session.FakeScheduler
 import dev.aldis.topcontrol.session.Note
@@ -96,6 +97,31 @@ class KeysWiringTest {
         failedOpen(4)
         view(Phase.NO_DEVICE)
         assertFalse(wiring.released)
+    }
+
+    /**
+     * The wiring's volume keys follow the release: after two failed opens a
+     * press in front isn't taken and one reaching the remote provider goes
+     * to media volume, with media still routed to the DAC; a working open
+     * gives the keys back, still only while media's route is the DAC.
+     */
+    @Test
+    fun releasedKeysAreLeftToAndroid() {
+        val writes = FakeWrites()
+        var onDac = true
+        val keys = wiring.volumeKeys(writes, { onDac }) { writes.calls += "media $it" }
+        wiring.onVisible(true)
+        view(Phase.CONNECTED, -40.0)
+        failedOpen(1)
+        failedOpen(2)
+        assertFalse(keys.onKey(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_DOWN))
+        keys.onAdjustVolume(-1)
+        assertEquals(listOf("media -1"), writes.calls)
+        view(Phase.CONNECTED, -40.0)
+        assertTrue(keys.onKey(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_DOWN))
+        assertEquals(listOf("media -1", "step -1"), writes.calls)
+        onDac = false
+        assertFalse(keys.onKey(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_DOWN))
     }
 
     /** An open that works between two failures starts the count again. */
