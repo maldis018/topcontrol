@@ -177,8 +177,9 @@ jobs:
   # The Android app (android/): the safety grep's own tests, the app's unit
   # tests, and a debug APK. The APK build runs cargo-ndk for topctl-android,
   # generates its UniFFI Kotlin bindings, and runs the safety grep again
-  # (preBuild, and on the merged manifest before packaging). The release
-  # signing scripts are tested on the debug APK with throwaway keys.
+  # (preBuild, and on the merged manifest before packaging). The release APK
+  # is built too, its version checked, and the release signing scripts are
+  # tested on it with throwaway keys.
   android-apk:
     name: android (apk)
     runs-on: ubuntu-latest
@@ -220,12 +221,20 @@ jobs:
         run: ./gradlew testDebugUnitTest
       - name: merged-manifest check runs before APK and bundle packaging
         run: android/scripts/check-safety-wiring.sh
+      # The release variant (cargo-ndk release build, lintVitalRelease, its
+      # license list) as release.yml builds it, so a break there shows up
+      # here and not first on a tag.
+      - name: release APK
+        working-directory: android
+        run: ./gradlew assembleRelease
+      - name: release APK version follows the workspace version
+        run: android/scripts/test-apk-version.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
       - name: release signing tests
         shell: bash
         run: |
           export PATH="${JAVA_HOME_25_X64}/bin:${PATH}"
           export ANDROID_BUILD_TOOLS="${ANDROID_HOME}/build-tools/37.0.0"
-          android/scripts/test-release-signing.sh android/app/build/outputs/apk/debug/app-debug.apk
+          android/scripts/test-release-signing.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
       - name: upload APK
         uses: actions/upload-artifact@v4
         with:
