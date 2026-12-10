@@ -202,6 +202,21 @@ class SessionOwner(
     }
 
     /**
+     * Goes to [db] like [setVolumeDb] (held within the limits and the jump
+     * guard by the bridge, opening a session on demand), but on its own:
+     * not merged with bar drags, so [done] gets this write's confirmed
+     * outcome. [done] runs on the session thread, with null when no write
+     * was made: no DAC or permission, a failed open, a refusal or a
+     * failure (the reason is shown as a note). For the media-volume hold's
+     * restore, which has to know where the DAC ended.
+     */
+    fun restoreVolumeDb(db: Double, done: (VolumeOutcome?) -> Unit) = scheduler.execute {
+        var outcome: VolumeOutcome? = null
+        operate(onDemand = true) { l -> volumeDone(l.setVolumeDb(db, limits()).also { outcome = it }) }
+        done(outcome)
+    }
+
+    /**
      * Lowers the DAC by at least [db] (not held by the floor; mute stays as
      * it was), opening a session on demand. For the media-volume hold,
      * which must lower the DAC before it raises Android's media volume.

@@ -25,6 +25,7 @@ import android.view.ViewTreeObserver
 import android.widget.Toast
 import dev.aldis.topcontrol.R
 import dev.aldis.topcontrol.TopControlApp
+import dev.aldis.topcontrol.ffi.VolumeOutcome
 import dev.aldis.topcontrol.session.SessionOwner
 import dev.aldis.topcontrol.usb.E50
 import kotlinx.coroutines.CoroutineScope
@@ -99,7 +100,7 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     private val dacVolume = object : DacVolume {
         override fun lowerBy(db: Double, done: (SessionOwner.Lowered?) -> Unit) = app.session.lowerVolumeBy(db, done)
 
-        override fun setTo(db: Double) = app.session.setVolumeDb(db)
+        override fun setTo(db: Double, done: (VolumeOutcome?) -> Unit) = app.session.restoreVolumeDb(db, done)
 
         override fun floorDb(): Double = app.limitsStore.limits.value.floorDb
     }

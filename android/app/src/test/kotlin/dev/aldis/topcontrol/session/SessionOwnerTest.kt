@@ -676,6 +676,35 @@ class SessionOwnerTest {
         assertTrue(factory.opened.isEmpty())
     }
 
+    /** The hold's restore goes through the bridge and reports where the write confirmed the DAC, not the target. */
+    @Test
+    fun restoreReportsTheConfirmedVolume() {
+        val link = connected()
+        link.volumeResult = { VolumeOutcome(volumeDb = -36.0, sent = true, limited = null) }
+        var result: VolumeOutcome? = null
+        owner.restoreVolumeDb(-30.0) { result = it }
+        scheduler.drain()
+        assertEquals(listOf("volume -30.0"), link.writes)
+        assertEquals(-36.0, result!!.volumeDb, 0.0)
+        assertEquals(-36.0, view.device!!.volumeDb, 0.0)
+    }
+
+    /** A restore the bridge refuses reports null, so the hold doesn't take the target as reached. */
+    @Test
+    fun refusedRestoreReportsNothing() {
+        val link = connected()
+        link.writeFailure = DeviceException.Refused("above the ceiling")
+        var called = false
+        var result: VolumeOutcome? = VolumeOutcome(0.0, true, null)
+        owner.restoreVolumeDb(-30.0) {
+            called = true
+            result = it
+        }
+        scheduler.drain()
+        assertTrue(called)
+        assertNull(result)
+    }
+
     /** A refusal from Rust is shown and the session stays open. */
     @Test
     fun refusedStepKeepsTheSession() {

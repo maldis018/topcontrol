@@ -54,20 +54,22 @@ class FakeMediaVolume : MediaVolume {
     }
 }
 
-/** Keeps each lowering until the test answers it, and records restores. */
+/** Keeps each lowering and restore until the test answers it, and records them. */
 class FakeDac : DacVolume {
     val lowerings = mutableListOf<Double>()
     val restores = mutableListOf<Double>()
     var floor = -60.0
     private val pending = mutableListOf<(SessionOwner.Lowered?) -> Unit>()
+    private val pendingRestores = mutableListOf<(VolumeOutcome?) -> Unit>()
 
     override fun lowerBy(db: Double, done: (SessionOwner.Lowered?) -> Unit) {
         lowerings += db
         pending += done
     }
 
-    override fun setTo(db: Double) {
+    override fun setTo(db: Double, done: (VolumeOutcome?) -> Unit) {
         restores += db
+        pendingRestores += done
     }
 
     override fun floorDb() = floor
@@ -77,6 +79,12 @@ class FakeDac : DacVolume {
         pending.removeAt(0)(SessionOwner.Lowered(beforeDb, VolumeOutcome(afterDb, sent, null)))
 
     fun fail() = pending.removeAt(0)(null)
+
+    /** Answers the oldest restore: the write confirmed the DAC at [afterDb]. */
+    fun answerRestore(afterDb: Double) = pendingRestores.removeAt(0)(VolumeOutcome(afterDb, true, null))
+
+    /** The oldest restore made no write (a failed open, a refusal). */
+    fun failRestore() = pendingRestores.removeAt(0)(null)
 }
 
 class MediaVolumeHoldTest {
@@ -419,14 +427,60 @@ class MediaVolumeHoldTest {
         assertEquals(1, belowFloor)
     }
 
-    /** A restore that reaches the floor says nothing about it. */
+    /** A restore confirmed at the floor says nothing about it. */
     @Test
     fun restoreToTheFloorSaysNothing() {
         media.heldAt = 12
         attach()
         answer(beforeDb = -52.0, afterDb = -68.0)
         assertEquals(listOf(-60.0), dac.restores)
+        dac.answerRestore(-60.0)
+        scheduler.drain()
         assertEquals(0, belowFloor)
+    }
+
+    /**
+     * A restore the jump guard stops short of its target, under the floor,
+     * is told by where the DAC ended (on the main thread), not by the
+     * target: plugged in unfocused at -55 dB, lowered 16 dB to -71, turned
+     * back up only to -65.
+     */
+    @Test
+    fun restoreStoppedShortUnderTheFloorIsTold() {
+        media.heldAt = 8
+        media.focused = false
+        attach()
+        answer(beforeDb = -55.0, afterDb = -71.0)
+        assertEquals(HoldStatus.NOT_FOCUSED, hold.status)
+        assertEquals(listOf(-55.0), dac.restores)
+        dac.answerRestore(-65.0)
+        assertEquals(0, belowFloor)
+        scheduler.drain()
+        assertEquals(1, belowFloor)
+    }
+
+    /** An interrupted lowering whose restore the jump guard stops under the floor is told too. */
+    @Test
+    fun interruptedRestoreStoppedShortIsTold() {
+        attach()
+        media.onDac = false
+        answer(beforeDb = -55.0, afterDb = -71.0)
+        assertEquals(listOf(-55.0), dac.restores)
+        dac.answerRestore(-65.0)
+        scheduler.drain()
+        assertEquals(1, belowFloor)
+    }
+
+    /** A restore that made no write leaves the DAC somewhere unknown, maybe under the floor, so the user is told. */
+    @Test
+    fun failedRestoreIsTold() {
+        media.heldAt = 12
+        attach()
+        answer(beforeDb = -30.0, afterDb = -46.0)
+        assertEquals(listOf(-38.0), dac.restores)
+        dac.failRestore()
+        scheduler.drain()
+        assertEquals(1, belowFloor)
     }
 
     /** An interrupted lowering whose restore would land under the floor tells the user too. */

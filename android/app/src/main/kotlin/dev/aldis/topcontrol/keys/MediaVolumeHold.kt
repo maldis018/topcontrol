@@ -1,6 +1,7 @@
 package dev.aldis.topcontrol.keys
 
 import dev.aldis.topcontrol.R
+import dev.aldis.topcontrol.ffi.VolumeOutcome
 import dev.aldis.topcontrol.session.Scheduler
 import dev.aldis.topcontrol.session.SessionOwner
 
@@ -45,8 +46,13 @@ interface DacVolume {
     /** SessionOwner.lowerVolumeBy. [done] may run on any thread. */
     fun lowerBy(db: Double, done: (SessionOwner.Lowered?) -> Unit)
 
-    /** SessionOwner.setVolumeDb: held to the ceiling and the jump guard by the bridge, and raised to the floor if below it. */
-    fun setTo(db: Double)
+    /**
+     * SessionOwner.restoreVolumeDb: held to the ceiling and the jump guard
+     * by the bridge, and raised to the floor if below it. [done] gets the
+     * write's confirmed outcome, or null when none was made; it may run on
+     * any thread.
+     */
+    fun setTo(db: Double, done: (VolumeOutcome?) -> Unit)
 
     /** The user's floor now. */
     fun floorDb(): Double
@@ -123,9 +129,11 @@ enum class HoldStatus {
  * (lowerVolumeBy isn't held by it): media 145 to 160 took the DAC to
  * -63 dB under a -60 dB floor on the phone. That's kept, and
  * [onBelowFloor] tells the user, since the keys step up from there one
- * step at a time.
+ * step at a time. The same goes for a restore that ends below the floor
+ * (the jump guard stopped it short) or whose result isn't known.
  *
- * Main thread only; [main] brings the lowering's result back to it.
+ * Main thread only; [main] brings the lowering's and the restore's
+ * results back to it.
  */
 class MediaVolumeHold(
     private val media: MediaVolume,
@@ -238,7 +246,7 @@ class MediaVolumeHold(
         // no lower than the index it was measured at. Otherwise give the
         // lowering back.
         if (!media.routeIsDac() || media.index() < from) {
-            noteIfBelowFloor(restore(lowered.outcome.volumeDb, deficit))
+            restore(lowered.outcome.volumeDb, deficit)
             set(HoldStatus.INTERRUPTED)
             refresh()
             return
@@ -269,7 +277,7 @@ class MediaVolumeHold(
         } else {
             set(HoldStatus.SYSTEM_HELD)
         }
-        noteIfBelowFloor(restore(lowered.outcome.volumeDb, media.dbAt(max) - media.dbAt(reached)))
+        restore(lowered.outcome.volumeDb, media.dbAt(max) - media.dbAt(reached))
     }
 
     /**
@@ -279,17 +287,24 @@ class MediaVolumeHold(
      * never above it, since the lowering covered at least the whole
      * deficit. Skipped when the target is under the floor, where
      * setVolumeDb would go to the floor instead (louder than the target),
-     * or isn't a number. Returns where the DAC ends.
+     * or isn't a number.
+     *
+     * The floor note goes by where the restore's write says the DAC ended,
+     * not by the target: the jump guard can stop a raise short, and a
+     * restore that failed leaves the DAC lowered.
      */
-    private fun restore(lowered: Double, uncovered: Double): Double {
+    private fun restore(lowered: Double, uncovered: Double) {
         val target = lowered + uncovered
-        if (!(target >= dac.floorDb() - EPS_DB)) return lowered
-        dac.setTo(target)
-        return target
+        if (!(target >= dac.floorDb() - EPS_DB)) {
+            noteIfBelowFloor(lowered)
+            return
+        }
+        dac.setTo(target) { outcome -> main.execute { noteIfBelowFloor(outcome?.volumeDb) } }
     }
 
-    private fun noteIfBelowFloor(dacDb: Double) {
-        if (dacDb < dac.floorDb() - EPS_DB) onBelowFloor()
+    /** Tells the user when the DAC ended below the floor, or may have: null (not known) counts as below. */
+    private fun noteIfBelowFloor(dacDb: Double?) {
+        if (dacDb == null || !(dacDb >= dac.floorDb() - EPS_DB)) onBelowFloor()
     }
 
     private fun set(next: HoldStatus) {
