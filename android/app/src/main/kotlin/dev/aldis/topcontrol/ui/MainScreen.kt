@@ -54,7 +54,7 @@ fun MainScreen(
     // outcome from before isn't announced again.
     var shownSeq by rememberSaveable { mutableLongStateOf(view.noteSeq) }
     val note = view.note
-    val text = if (note != null && isBrief(note) && view.noteSeq != shownSeq) noteText(note) else null
+    val text = if (note != null && noteSpot(note) == NoteSpot.BRIEF && view.noteSeq != shownSeq) noteText(note) else null
     LaunchedEffect(view.noteSeq) {
         shownSeq = view.noteSeq
         if (text != null) {

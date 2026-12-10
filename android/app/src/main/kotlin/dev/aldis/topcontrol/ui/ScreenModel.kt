@@ -4,9 +4,7 @@ import dev.aldis.topcontrol.ffi.DecodeMode
 import dev.aldis.topcontrol.ffi.Input
 import dev.aldis.topcontrol.ffi.Output
 import dev.aldis.topcontrol.ffi.PeqPreset
-import dev.aldis.topcontrol.ffi.VolumeLimit
 import dev.aldis.topcontrol.ffi.VolumeLimits
-import dev.aldis.topcontrol.ffi.VolumeOutcome
 import dev.aldis.topcontrol.session.Note
 import dev.aldis.topcontrol.session.Phase
 import dev.aldis.topcontrol.session.SessionView
@@ -155,23 +153,19 @@ fun offeredOutputs(current: Output, mask: UInt): List<Output> = offered(OUTPUTS,
 
 fun peqPresets(current: PeqPreset): List<PeqPreset> = if (current in PEQ_PRESETS) PEQ_PRESETS else PEQ_PRESETS + current
 
-/** Which way a volume outcome reads. */
-enum class VolumeNote { SET, UNCHANGED, AT_CEILING, AT_FLOOR, JUMP_CUT }
-
-fun volumeNoteOf(outcome: VolumeOutcome): VolumeNote = when (outcome.limited) {
-    VolumeLimit.CEILING -> VolumeNote.AT_CEILING
-    VolumeLimit.FLOOR -> VolumeNote.AT_FLOOR
-    VolumeLimit.JUMP -> VolumeNote.JUMP_CUT
-    null -> if (outcome.sent) VolumeNote.SET else VolumeNote.UNCHANGED
-}
+/** Where a note shows, if anywhere. */
+enum class NoteSpot { NONE, BRIEF, STATUS }
 
 /**
- * Outcomes of what the user just did show briefly (a snackbar). The rest
- * describe the connection and stay in the status area while they hold.
+ * Volume outcomes don't show: the readout already gives the level, and a
+ * slider drag would announce several a second. Other outcomes of what the
+ * user just did show briefly (a snackbar). The rest describe the
+ * connection and stay in the status area while they hold.
  */
-fun isBrief(note: Note): Boolean = when (note) {
-    is Note.Stepped, is Note.SettingApplied, is Note.StepRefused, is Note.StepFailed -> true
-    is Note.ConnectFailed, is Note.Lost, Note.Unplugged, Note.PermissionDenied, Note.ClosedWhenIdle -> false
+fun noteSpot(note: Note): NoteSpot = when (note) {
+    is Note.Stepped -> NoteSpot.NONE
+    is Note.SettingApplied, is Note.StepRefused, is Note.StepFailed -> NoteSpot.BRIEF
+    is Note.ConnectFailed, is Note.Lost, Note.Unplugged, Note.PermissionDenied, Note.ClosedWhenIdle -> NoteSpot.STATUS
 }
 
 /** How a saved pair of limits compares with what the user asked for. */

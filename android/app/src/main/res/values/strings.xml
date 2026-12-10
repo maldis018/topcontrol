@@ -55,11 +55,6 @@
     <string name="peq_eq3">EQ3</string>
 
     <!-- Notes: what just happened -->
-    <string name="note_volume_set">Volume set to %1$.1f dB</string>
-    <string name="note_volume_unchanged">Already at %1$.1f dB</string>
-    <string name="note_held_ceiling">Held at your ceiling: %1$.1f dB</string>
-    <string name="note_held_floor">Held at your floor: %1$.1f dB</string>
-    <string name="note_held_jump">One change can raise the volume by at most %1$.0f dB. Now %2$.1f dB</string>
     <string name="note_already_set">Already set</string>
     <string name="note_muted">Muted</string>
     <string name="note_unmuted">Unmuted</string>

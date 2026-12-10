@@ -6,7 +6,6 @@ import dev.aldis.topcontrol.R
 import dev.aldis.topcontrol.ffi.Input
 import dev.aldis.topcontrol.ffi.Output
 import dev.aldis.topcontrol.ffi.PeqPreset
-import dev.aldis.topcontrol.ffi.maxJumpDb
 import dev.aldis.topcontrol.session.Note
 import dev.aldis.topcontrol.session.SettingRequest
 
@@ -39,19 +38,10 @@ fun peqLabel(preset: PeqPreset): String = when (preset) {
     is PeqPreset.Unknown -> stringResource(R.string.unknown_option, preset.raw)
 }
 
-/** The text of a note, for a snackbar or the status area. */
+/** The text of a note, for a snackbar or the status area; none for one that doesn't show. */
 @Composable
-fun noteText(note: Note): String = when (note) {
-    is Note.Stepped -> {
-        val db = note.outcome.volumeDb
-        when (volumeNoteOf(note.outcome)) {
-            VolumeNote.SET -> stringResource(R.string.note_volume_set, db)
-            VolumeNote.UNCHANGED -> stringResource(R.string.note_volume_unchanged, db)
-            VolumeNote.AT_CEILING -> stringResource(R.string.note_held_ceiling, db)
-            VolumeNote.AT_FLOOR -> stringResource(R.string.note_held_floor, db)
-            VolumeNote.JUMP_CUT -> stringResource(R.string.note_held_jump, maxJumpDb(), db)
-        }
-    }
+fun noteText(note: Note): String? = when (note) {
+    is Note.Stepped -> null
     is Note.SettingApplied -> settingNote(note.request, note.sent)
     is Note.StepRefused -> stringResource(R.string.note_refused, note.reason)
     is Note.StepFailed -> stringResource(R.string.note_failed, note.reason)

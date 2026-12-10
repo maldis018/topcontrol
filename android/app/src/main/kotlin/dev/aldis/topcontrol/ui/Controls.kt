@@ -41,7 +41,7 @@ fun StatusCard(view: SessionView, enabled: Enabled, onConnect: () -> Unit) {
         Status.NO_DEVICE -> MaterialTheme.colorScheme.outline
     }
     val device: DeviceState? = view.device
-    val note = view.note?.takeUnless { isBrief(it) }
+    val note = view.note?.takeIf { noteSpot(it) == NoteSpot.STATUS }?.let { noteText(it) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -62,7 +62,7 @@ fun StatusCard(view: SessionView, enabled: Enabled, onConnect: () -> Unit) {
                     )
                 }
             }
-            if (note != null) Text(noteText(note), style = MaterialTheme.typography.bodyMedium)
+            if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium)
             if (status == Status.NO_DEVICE) {
                 Text(stringResource(R.string.plug_in_hint), style = MaterialTheme.typography.bodyMedium)
             }

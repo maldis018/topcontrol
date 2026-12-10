@@ -247,31 +247,24 @@ class OfferedOptionsTest {
 }
 
 class NoteMappingTest {
-    /** The outcome of a volume write says which limit held it, or whether anything changed. */
+    /**
+     * Volume outcomes don't show (the readout has the level); other outcomes
+     * of what the user did are brief; the connection's story stays in the
+     * status area.
+     */
     @Test
-    fun volumeOutcomesReadByLimit() {
-        fun note(sent: Boolean, limited: VolumeLimit?) = volumeNoteOf(VolumeOutcome(-30.0, sent, limited))
-        assertEquals(VolumeNote.SET, note(true, null))
-        assertEquals(VolumeNote.UNCHANGED, note(false, null))
-        assertEquals(VolumeNote.AT_CEILING, note(false, VolumeLimit.CEILING))
-        assertEquals(VolumeNote.AT_CEILING, note(true, VolumeLimit.CEILING))
-        assertEquals(VolumeNote.AT_FLOOR, note(false, VolumeLimit.FLOOR))
-        assertEquals(VolumeNote.JUMP_CUT, note(true, VolumeLimit.JUMP))
-    }
-
-    /** What the user just did is announced briefly; the connection's story stays in the status area. */
-    @Test
-    fun briefAndLastingNotes() {
-        val outcome = VolumeOutcome(-30.0, true, null)
-        assertTrue(isBrief(Note.Stepped(outcome)))
-        assertTrue(isBrief(Note.SettingApplied(SettingRequest.Mute(true), sent = true)))
-        assertTrue(isBrief(Note.StepRefused("no")))
-        assertTrue(isBrief(Note.StepFailed("no")))
-        assertFalse(isBrief(Note.ConnectFailed("no")))
-        assertFalse(isBrief(Note.Lost("no")))
-        assertFalse(isBrief(Note.Unplugged))
-        assertFalse(isBrief(Note.PermissionDenied))
-        assertFalse(isBrief(Note.ClosedWhenIdle))
+    fun whereNotesShow() {
+        for (limited in listOf(null, VolumeLimit.CEILING, VolumeLimit.FLOOR, VolumeLimit.JUMP)) {
+            assertEquals(NoteSpot.NONE, noteSpot(Note.Stepped(VolumeOutcome(-30.0, true, limited))))
+        }
+        assertEquals(NoteSpot.BRIEF, noteSpot(Note.SettingApplied(SettingRequest.Mute(true), sent = true)))
+        assertEquals(NoteSpot.BRIEF, noteSpot(Note.StepRefused("no")))
+        assertEquals(NoteSpot.BRIEF, noteSpot(Note.StepFailed("no")))
+        assertEquals(NoteSpot.STATUS, noteSpot(Note.ConnectFailed("no")))
+        assertEquals(NoteSpot.STATUS, noteSpot(Note.Lost("no")))
+        assertEquals(NoteSpot.STATUS, noteSpot(Note.Unplugged))
+        assertEquals(NoteSpot.STATUS, noteSpot(Note.PermissionDenied))
+        assertEquals(NoteSpot.STATUS, noteSpot(Note.ClosedWhenIdle))
     }
 
     /** Taking the ceiling from the current volume leaves the floor the user set. */
