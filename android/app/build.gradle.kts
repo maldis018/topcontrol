@@ -26,7 +26,18 @@ android {
         minSdk = 29
         targetSdk = 37
         versionName = Regex("""(?m)^version = "(.*)"$""").find(rootDir.resolveSibling("Cargo.toml").readText())?.groupValues?.get(1)?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) } ?: error("the first version line in Cargo.toml must be x.y.z") // the workspace version, which release.yml checks against the tag
-        versionCode = versionName!!.split('.').map(String::toInt).let { (x, y, z) -> x * 10000 + y * 100 + z } // rises with every release while y and z stay below 100 (check-apk-version.sh)
+        // Written out, because F-Droid's update checker reads it from this line and
+        // can't work it out from Cargo.toml. Raise it with the workspace version:
+        // every build fails until it is X*10000 + Y*100 + Z for version X.Y.Z,
+        // which rises with every release while Y and Z stay below 100
+        // (check-apk-version.sh).
+        versionCode = 500
+        val schemeCode = versionName!!.split('.').map(String::toInt).let { (x, y, z) -> x * 10000 + y * 100 + z }
+        if (versionCode != schemeCode) {
+            throw GradleException(
+                "Version $versionName in Cargo.toml needs versionCode = $schemeCode in android/app/build.gradle.kts (it is $versionCode)",
+            )
+        }
         // The phone (and every current Android phone) is arm64.
         ndk { abiFilters += "arm64-v8a" }
     }

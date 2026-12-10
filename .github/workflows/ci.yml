@@ -235,6 +235,8 @@ jobs:
           export PATH="${JAVA_HOME_25_X64}/bin:${PATH}"
           export ANDROID_BUILD_TOOLS="${ANDROID_HOME}/build-tools/37.0.0"
           android/scripts/test-release-signing.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Gradle build rules (versionCode check, cargo lookup, rustflags)
+        run: android/scripts/test-gradle-build.sh
       - name: upload APK
         uses: actions/upload-artifact@v4
         with:
