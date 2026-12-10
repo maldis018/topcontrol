@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Top Control</title>
+<meta name="description" content="Top Control's privacy policy: it collects no personal data.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+  <a class="brand" href="./"><img src="icon.svg" alt="" width="24" height="24">Top Control</a>
+  <nav>
+    <a href="https://github.com/maldis018/topcontrol">GitHub</a>
+    <a href="https://github.com/maldis018/topcontrol/releases">Releases</a>
+    <a href="privacy.html" aria-current="page">Privacy</a>
+  </nav>
+</header>
+<main class="markdown">
+<h1>Privacy policy</h1>
+<p class="updated">Last updated: December 10, 2026</p>
+
+<p>This policy covers Top Control: the desktop app (Top Control), the command-line tool (<code>topctl</code>) and the Android app. Top Control is an unofficial open-source project, not affiliated with TOPPING.</p>
+
+<h2 id="summary">Summary</h2>
+<p><strong>Top Control does not collect, store, sell or share any personal data.</strong> It has no accounts, analytics, advertising, telemetry or crash reporting. Nothing about you, your computer or phone, or your DAC is ever sent to the developer.</p>
+
+<h2 id="on-your-device">What stays on your device</h2>
+<ul>
+  <li><strong>Your DAC.</strong> The apps talk to the DAC directly over USB. Settings, firmware versions and the serial number they read from it are only shown to you or used to control it.</li>
+  <li><strong>Settings.</strong> Your preferences (such as volume limits and app options) are saved on your device: on the desktop in a settings file in your user configuration folder, and on Android in the app's private storage. Android backup is turned off for the app, so they aren't copied to a cloud backup.</li>
+  <li><strong>Logs.</strong> The desktop app writes a log file to your local application data folder to help with troubleshooting. It never leaves your computer unless you choose to share it, for example in a bug report.</li>
+</ul>
+
+<h2 id="network">Network access</h2>
+<ul>
+  <li><strong>Android app:</strong> it does not request the Internet permission, so it can't connect to any network.</li>
+  <li><strong>Command-line tool:</strong> it makes no network connections.</li>
+  <li><strong>Desktop app:</strong> its only network connections are to GitHub, to check for and download updates. With "Install updates automatically" on (the default), it checks about a minute after starting and then once a day. With it off, it checks only when you ask it to. The requests carry a generic user agent (<code>topcontrol-updater</code>) and no information about you, your machine or your DAC. Like any web request, they reveal your IP address to GitHub, which handles it under the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a>.</li>
+</ul>
+
+<h2 id="third-parties">Downloads and this website</h2>
+<p>Top Control is distributed through GitHub Releases and, for Android, F-Droid. Those services have their own privacy policies, which apply when you download from them. This website is hosted on GitHub Pages and uses no cookies, analytics or third-party scripts. GitHub may log visitors' IP addresses for security purposes, as described in its privacy statement.</p>
+
+<h2 id="children">Children</h2>
+<p>Top Control collects no data from anyone, including children.</p>
+
+<h2 id="changes">Changes</h2>
+<p>If this policy changes, the new version will be published on this page with a new date. Its history is in the <a href="https://github.com/maldis018/topcontrol/commits/main/site/privacy.html">project's repository</a>.</p>
+
+<h2 id="contact">Contact</h2>
+<p>Questions about this policy can be asked by <a href="https://github.com/maldis018/topcontrol/issues">opening an issue on GitHub</a>.</p>
+</main>
+<footer class="site-footer">
+  <a href="./">Top Control</a>
+  <span aria-hidden="true">·</span>
+  <a href="https://github.com/maldis018/topcontrol">Source on GitHub</a>
+</footer>
+</body>
+</html>
