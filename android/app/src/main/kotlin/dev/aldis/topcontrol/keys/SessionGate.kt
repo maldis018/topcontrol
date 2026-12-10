@@ -7,7 +7,7 @@ fun interface SessionActivation {
 
 /**
  * Keeps the keys' media session active only while the keys go to the DAC
- * ([DacRoute.keysOnDac]). While media plays elsewhere (Bluetooth
+ * ([KeysRoute]). While media plays elsewhere (Bluetooth
  * earbuds, say) the session is inactive, so Android sends the volume keys
  * to media volume as usual and the earbuds can be turned down. Coming
  * back to the DAC activates it and re-asserts it, so it's the session the

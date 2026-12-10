@@ -2,9 +2,7 @@ package dev.aldis.topcontrol.keys
 
 import android.media.AudioDeviceInfo
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DacRouteTest {
@@ -20,12 +18,13 @@ class DacRouteTest {
         media: List<Int> = listOf(usb.id),
     ) = DacRoute.pick(sdk, ready, outputs) { media }
 
-    private fun keys(
+    private fun sample(
         sdk: Int = 37,
         ready: Boolean = true,
         outputs: List<AudioOutput> = listOf(speaker, usb),
         media: List<Int> = listOf(usb.id),
-    ) = DacRoute.keysOnDac(sdk, ready, outputs) { media }
+        playing: Boolean = true,
+    ) = DacRoute.sample(sdk, ready, outputs, { media }) { playing }
 
     /** The one USB output, with the DAC attached and media playing to it, is the DAC. */
     @Test
@@ -65,11 +64,20 @@ class DacRouteTest {
         assertNull(pick(outputs = listOf(speaker), media = listOf(speaker.id)))
     }
 
-    /** From Android 13 the keys are the DAC's while media plays to it, and the phone's while it plays elsewhere. */
+    /** From Android 13 the keys follow media's route: the DAC, or another device that media is playing to. */
     @Test
-    fun keysFollowWhereMediaPlays() {
-        assertTrue(keys())
-        assertFalse(keys(outputs = listOf(speaker, usb, earbuds), media = listOf(earbuds.id)))
+    fun samplesFollowMediasRoute() {
+        assertEquals(RouteSample.ON_DAC, sample())
+        assertEquals(RouteSample.PLAYING_ELSEWHERE, sample(outputs = listOf(speaker, usb, earbuds), media = listOf(earbuds.id)))
+    }
+
+    /** Media routed elsewhere with nothing playing (a pause, a track change) is told apart from media playing there. */
+    @Test
+    fun nothingPlayingElsewhereIsIdle() {
+        assertEquals(
+            RouteSample.IDLE_ELSEWHERE,
+            sample(outputs = listOf(speaker, usb, earbuds), media = listOf(earbuds.id), playing = false),
+        )
     }
 
     /**
@@ -79,19 +87,19 @@ class DacRouteTest {
      */
     @Test
     fun bluetoothConnectedButMediaOnTheDacKeepsTheKeys() {
-        assertTrue(keys(outputs = listOf(speaker, earbuds, headset, usb), media = listOf(usb.id)))
+        assertEquals(RouteSample.ON_DAC, sample(outputs = listOf(speaker, earbuds, headset, usb), media = listOf(usb.id)))
     }
 
     /** Before Android 13 the route can't be told: the keys are the DAC's whenever it's attached and permitted. */
     @Test
     fun olderAndroidKeysFollowTheAttachedDac() {
-        assertTrue(keys(sdk = 32, outputs = listOf(speaker, earbuds), media = listOf(earbuds.id)))
-        assertFalse(keys(sdk = 32, ready = false))
+        assertEquals(RouteSample.ON_DAC, sample(sdk = 32, outputs = listOf(speaker, earbuds), media = listOf(earbuds.id)))
+        assertEquals(RouteSample.NO_DAC, sample(sdk = 32, ready = false))
     }
 
     /** With the DAC unplugged or not permitted, the keys are the phone's, even with a USB output playing media. */
     @Test
     fun withoutTheDacTheKeysAreThePhones() {
-        assertFalse(keys(ready = false))
+        assertEquals(RouteSample.NO_DAC, sample(ready = false))
     }
 }

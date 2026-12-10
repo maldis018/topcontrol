@@ -31,12 +31,26 @@ object DacRoute {
     }
 
     /**
-     * Whether the volume keys go to the DAC: it's attached and permitted
-     * ([dacReady]) and, from Android 13, media plays to it ([pick]). A
-     * Bluetooth device being connected, or being the communication device,
-     * doesn't matter; only where media plays does. Before Android 13 the
-     * route can't be told, so the attached DAC alone decides.
+     * Where media stands for the volume keys, for [KeysRoute]:
+     * - [RouteSample.NO_DAC] without the DAC attached and permitted;
+     * - [RouteSample.ON_DAC] when media's route is the DAC ([pick]), or
+     *   always before Android 13, where the route can't be told;
+     * - otherwise [RouteSample.PLAYING_ELSEWHERE] while media is playing
+     *   ([musicActive]), else [RouteSample.IDLE_ELSEWHERE].
+     *
+     * A Bluetooth device being connected, or being the communication
+     * device, doesn't matter; only media's own route does.
      */
-    fun keysOnDac(sdk: Int, dacReady: Boolean, outputs: List<AudioOutput>, mediaIds: () -> List<Int>): Boolean =
-        dacReady && (sdk < MIN_SDK || pick(sdk, dacReady, outputs, mediaIds) != null)
+    fun sample(
+        sdk: Int,
+        dacReady: Boolean,
+        outputs: List<AudioOutput>,
+        mediaIds: () -> List<Int>,
+        musicActive: () -> Boolean,
+    ): RouteSample = when {
+        !dacReady -> RouteSample.NO_DAC
+        sdk < MIN_SDK || pick(sdk, dacReady, outputs, mediaIds) != null -> RouteSample.ON_DAC
+        musicActive() -> RouteSample.PLAYING_ELSEWHERE
+        else -> RouteSample.IDLE_ELSEWHERE
+    }
 }

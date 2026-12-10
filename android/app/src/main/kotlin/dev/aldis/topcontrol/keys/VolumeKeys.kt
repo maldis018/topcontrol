@@ -19,9 +19,9 @@ interface VolumeWrites {
  * - In the background, the media session's remote volume provider does
  *   ([onAdjustVolume] for presses, [onSetVolumeTo] for bar drags).
  *
- * The keys are the DAC's only while [keysOnDac] says so: the DAC attached
- * and permitted, with media playing to it (from Android 13; before that,
- * attached alone). Otherwise they're the phone's: nothing is consumed in
+ * The keys are the DAC's only while [keysOnDac] says so ([KeysRoute]): the
+ * DAC attached and permitted, with media's route the DAC (from Android 13;
+ * before that, attached alone). Otherwise they're the phone's: nothing is consumed in
  * front, and a press that still reaches the remote provider (the session
  * not yet dropped after a route change) goes to media volume through
  * [elsewhere] instead of the DAC.

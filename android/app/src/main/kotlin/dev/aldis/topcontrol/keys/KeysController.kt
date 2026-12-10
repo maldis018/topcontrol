@@ -74,6 +74,7 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     private val backgroundOn = MutableStateFlow(false)
     private var shownActivity: Activity? = null
     private val routeOnDac = MutableStateFlow(false)
+    private val keysRoute = KeysRoute(MainScheduler(main), { media.routeSample() }) { routeOnDac.value = it }
     private val media = AndroidMediaVolume(audio, ::dacReady, ::appFocused)
     private val focus = ViewTreeObserver.OnWindowFocusChangeListener { has -> if (has) hold.onFocusGained() }
 
@@ -111,11 +112,13 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
 
     private val switch = ServiceSwitch(start = ::startService, stop = ::stopService)
 
-    // The app's visibility, for the session (its idle close) and the keys
-    // service. One count for both, since activity instances can overlap.
+    // The app's visibility, for the session (its idle close), the keys
+    // service and the keys' route. One count for all, since activity
+    // instances can overlap.
     private val visibility = VisibleCount { visible ->
         app.session.setVisible(visible)
         wiring.onVisible(visible)
+        keysRoute.onVisible(visible)
     }
     private val wiring = KeysWiring(remote, switch, hold) { why ->
         Toast.makeText(app, app.getString(R.string.keys_released, why), Toast.LENGTH_LONG).show()
@@ -163,11 +166,7 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     private fun appFocused(): Boolean = shownActivity?.hasWindowFocus() ?: false
 
     /** Re-checks where media plays; true when the keys go to the DAC. */
-    private fun recheckRoute(): Boolean {
-        val now = media.keysOnDac()
-        routeOnDac.value = now
-        return now
-    }
+    private fun recheckRoute(): Boolean = keysRoute.recheck()
 
     private fun onAudioChanged() {
         recheckRoute()

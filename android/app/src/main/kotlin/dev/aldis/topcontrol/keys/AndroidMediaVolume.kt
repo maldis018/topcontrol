@@ -27,8 +27,9 @@ class AndroidMediaVolume(
 
     private fun dacOutput(): AudioOutput? = DacRoute.pick(Build.VERSION.SDK_INT, ready(), outputs(), ::mediaIds)
 
-    /** Whether the volume keys go to the DAC now ([DacRoute.keysOnDac]). */
-    fun keysOnDac(): Boolean = DacRoute.keysOnDac(Build.VERSION.SDK_INT, ready(), outputs(), ::mediaIds)
+    /** Where media is now, for the keys ([DacRoute.sample]). */
+    fun routeSample(): RouteSample =
+        DacRoute.sample(Build.VERSION.SDK_INT, ready(), outputs(), ::mediaIds, audio::isMusicActive)
 
     override fun dacReady(): Boolean = ready()
 
