@@ -16,8 +16,8 @@ plugins {
 
 android {
     namespace = "dev.aldis.topcontrol"
-    // The CI job android (apk) installs this platform and NDK: change
-    // .github/workflows/ci.yml with them.
+    // CI's android (apk) job and release.yml's android job install this
+    // platform and NDK: change both workflows with them.
     compileSdk = 37
     ndkVersion = "30.0.16248370"
 
@@ -25,8 +25,8 @@ android {
         applicationId = "dev.aldis.topcontrol"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionName = Regex("""(?m)^version = "(.*)"$""").find(rootDir.resolveSibling("Cargo.toml").readText())?.groupValues?.get(1)?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) } ?: error("the first version line in Cargo.toml must be x.y.z") // the workspace version, which release.yml checks against the tag
+        versionCode = versionName!!.split('.').map(String::toInt).let { (x, y, z) -> x * 10000 + y * 100 + z } // rises with every release while y and z stay below 100 (check-apk-version.sh)
         // The phone (and every current Android phone) is arm64.
         ndk { abiFilters += "arm64-v8a" }
     }
