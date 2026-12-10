@@ -14,9 +14,11 @@ import dev.aldis.topcontrol.session.SessionView
  * coming to the front, are not chances to raise media volume again.
  *
  * Opens that keep failing ([MAX_OPEN_FAILURES] in a row) release the
- * keys: the service stops, so the phone's volume keys go back to Android
- * and the user can still turn something down. [onReleased] says why. The
- * app being shown again, or a re-plug, takes the keys back.
+ * keys, in front and in the background: the service stops, and
+ * [released] tells the foreground keys to leave presses to Android, so
+ * the user can still turn something down. [onReleased] says why. A
+ * working open (CONNECTED) or a re-plug takes the keys back; the
+ * service also waits for the app to be shown again.
  */
 class KeysWiring(
     private val remote: RemoteVolume,
@@ -32,9 +34,14 @@ class KeysWiring(
     private var lastNoteSeq = -1L
     private var failedOpens = 0
 
+    /** The keys were given back to Android after failing opens; volume presses aren't taken. */
+    var released = false
+        private set
+
     fun onView(view: SessionView) {
         remote.onVolume(view.device?.volumeDb)
         switch.onPhase(view.phase)
+        if (view.phase == Phase.CONNECTED || !view.phase.dacReady()) released = false
         if (view.phase != lastPhase) {
             lastPhase = view.phase
             hold.onAudioChanged()
@@ -45,6 +52,7 @@ class KeysWiring(
             lastNoteSeq = view.noteSeq
             if (note is Note.ConnectFailed && ++failedOpens >= MAX_OPEN_FAILURES) {
                 failedOpens = 0
+                released = true
                 switch.release()
                 onReleased(note.reason)
             }

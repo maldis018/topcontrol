@@ -7,6 +7,8 @@ import dev.aldis.topcontrol.session.Phase
 import dev.aldis.topcontrol.session.SessionView
 import dev.aldis.topcontrol.session.state
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -75,6 +77,25 @@ class KeysWiringTest {
         failedOpen(2)
         assertEquals(listOf("start", "stop"), starts)
         assertEquals(listOf("timed out"), released)
+    }
+
+    /** Released keys stay with Android in front too, until an open works or the DAC is plugged in again. */
+    @Test
+    fun releasedUntilAWorkingOpenOrAReplug() {
+        wiring.onVisible(true)
+        view(Phase.CONNECTED, -40.0)
+        assertFalse(wiring.released)
+        failedOpen(1)
+        failedOpen(2)
+        assertTrue(wiring.released)
+        view(Phase.DISCONNECTED)
+        assertTrue(wiring.released)
+        view(Phase.CONNECTED, -40.0)
+        assertFalse(wiring.released)
+        failedOpen(3)
+        failedOpen(4)
+        view(Phase.NO_DEVICE)
+        assertFalse(wiring.released)
     }
 
     /** An open that works between two failures starts the count again. */

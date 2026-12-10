@@ -85,7 +85,7 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
     }
 
     /** Key presses and bar drags, foreground and background. */
-    val keys = VolumeKeys(writes, remote, ::recheckRoute, ::adjustMedia)
+    val keys = VolumeKeys(writes, remote, { !wiring.released && recheckRoute() }, ::adjustMedia)
 
     /** Whether the volume keys go to the DAC: the keys service's session is active only then. */
     val keysOnDac: StateFlow<Boolean> = routeOnDac.asStateFlow()
