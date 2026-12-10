@@ -84,7 +84,8 @@ class MediaVolumeHoldTest {
     private val dac = FakeDac()
     private val scheduler = FakeScheduler()
     private val statuses = mutableListOf<HoldStatus>()
-    private val hold = MediaVolumeHold(media, dac, scheduler) { statuses += it }
+    private var belowFloor = 0
+    private val hold = MediaVolumeHold(media, dac, scheduler, onBelowFloor = { belowFloor++ }) { statuses += it }
 
     /** The DAC is plugged in (attached and permitted), with media playing to it. */
     private fun attach() {
@@ -387,6 +388,55 @@ class MediaVolumeHoldTest {
         hold.onAudioChanged()
         hold.onFocusGained()
         assertEquals(2, dac.lowerings.size)
+    }
+
+    /** A raise that leaves the DAC below the floor (the level kept the same) is kept, and the user is told. */
+    @Test
+    fun raiseThatLeavesTheDacBelowTheFloorIsTold() {
+        attach()
+        answer(beforeDb = -47.0, afterDb = -63.0)
+        assertEquals(HoldStatus.AT_MAX, hold.status)
+        assertTrue(dac.restores.isEmpty())
+        assertEquals(1, belowFloor)
+    }
+
+    /** A raise that leaves the DAC at or above the floor says nothing about it. */
+    @Test
+    fun raiseAboveTheFloorSaysNothing() {
+        attach()
+        answer(beforeDb = -44.0, afterDb = -60.0)
+        assertEquals(HoldStatus.AT_MAX, hold.status)
+        assertEquals(0, belowFloor)
+    }
+
+    /** A held raise whose restore would land under the floor leaves the DAC there, and the user is told. */
+    @Test
+    fun skippedRestoreUnderTheFloorIsTold() {
+        media.heldAt = 12
+        attach()
+        answer(beforeDb = -60.0, afterDb = -76.0)
+        assertTrue(dac.restores.isEmpty())
+        assertEquals(1, belowFloor)
+    }
+
+    /** A restore that reaches the floor says nothing about it. */
+    @Test
+    fun restoreToTheFloorSaysNothing() {
+        media.heldAt = 12
+        attach()
+        answer(beforeDb = -52.0, afterDb = -68.0)
+        assertEquals(listOf(-60.0), dac.restores)
+        assertEquals(0, belowFloor)
+    }
+
+    /** An interrupted lowering whose restore would land under the floor tells the user too. */
+    @Test
+    fun interruptedUnderTheFloorIsTold() {
+        attach()
+        media.onDac = false
+        answer(beforeDb = -61.0, afterDb = -77.0)
+        assertTrue(dac.restores.isEmpty())
+        assertEquals(1, belowFloor)
     }
 
     /** A restore that would land under the floor is skipped, since setVolumeDb would go to the floor (louder) instead. */

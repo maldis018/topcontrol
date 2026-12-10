@@ -104,7 +104,12 @@ class KeysController(private val app: TopControlApp) : Application.ActivityLifec
         override fun floorDb(): Double = app.limitsStore.limits.value.floorDb
     }
 
-    private val hold = MediaVolumeHold(media, dacVolume, MainScheduler(main)) { status ->
+    private val hold = MediaVolumeHold(
+        media,
+        dacVolume,
+        MainScheduler(main),
+        onBelowFloor = { Toast.makeText(app, R.string.keys_hold_below_floor, Toast.LENGTH_LONG).show() },
+    ) { status ->
         holdStatus.value = status
         // Told as it happens; the help text keeps the full message.
         if (status.gaveUp()) Toast.makeText(app, R.string.keys_hold_toast, Toast.LENGTH_LONG).show()

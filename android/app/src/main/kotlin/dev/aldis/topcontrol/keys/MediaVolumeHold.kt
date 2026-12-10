@@ -119,12 +119,19 @@ enum class HoldStatus {
  * app's window next gets focus with media playing to the DAC
  * ([onFocusGained]), once per attach.
  *
+ * Keeping the level the same can leave the DAC below the user's floor
+ * (lowerVolumeBy isn't held by it): media 145 to 160 took the DAC to
+ * -63 dB under a -60 dB floor on the phone. That's kept, and
+ * [onBelowFloor] tells the user, since the keys step up from there one
+ * step at a time.
+ *
  * Main thread only; [main] brings the lowering's result back to it.
  */
 class MediaVolumeHold(
     private val media: MediaVolume,
     private val dac: DacVolume,
     private val main: Scheduler,
+    private val onBelowFloor: () -> Unit = {},
     private val onStatus: (HoldStatus) -> Unit,
 ) {
     companion object {
@@ -231,7 +238,7 @@ class MediaVolumeHold(
         // no lower than the index it was measured at. Otherwise give the
         // lowering back.
         if (!media.routeIsDac() || media.index() < from) {
-            restore(lowered.outcome.volumeDb, deficit)
+            noteIfBelowFloor(restore(lowered.outcome.volumeDb, deficit))
             set(HoldStatus.INTERRUPTED)
             refresh()
             return
@@ -242,6 +249,7 @@ class MediaVolumeHold(
         val reached = media.index()
         if (reached >= max) {
             set(HoldStatus.AT_MAX)
+            noteIfBelowFloor(lowered.outcome.volumeDb)
             return
         }
         // Held below the maximum. With safe volume active, AudioService keeps
@@ -261,7 +269,7 @@ class MediaVolumeHold(
         } else {
             set(HoldStatus.SYSTEM_HELD)
         }
-        restore(lowered.outcome.volumeDb, media.dbAt(max) - media.dbAt(reached))
+        noteIfBelowFloor(restore(lowered.outcome.volumeDb, media.dbAt(max) - media.dbAt(reached)))
     }
 
     /**
@@ -271,12 +279,17 @@ class MediaVolumeHold(
      * never above it, since the lowering covered at least the whole
      * deficit. Skipped when the target is under the floor, where
      * setVolumeDb would go to the floor instead (louder than the target),
-     * or isn't a number.
+     * or isn't a number. Returns where the DAC ends.
      */
-    private fun restore(lowered: Double, uncovered: Double) {
+    private fun restore(lowered: Double, uncovered: Double): Double {
         val target = lowered + uncovered
-        if (!(target >= dac.floorDb() - EPS_DB)) return
+        if (!(target >= dac.floorDb() - EPS_DB)) return lowered
         dac.setTo(target)
+        return target
+    }
+
+    private fun noteIfBelowFloor(dacDb: Double) {
+        if (dacDb < dac.floorDb() - EPS_DB) onBelowFloor()
     }
 
     private fun set(next: HoldStatus) {
