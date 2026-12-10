@@ -1,14 +1,14 @@
 name: CI
 
-# Docs-only changes skip CI. Everything else runs on Linux, Windows and
+# Docs-only and website-only changes skip CI. Everything else runs on Linux, Windows and
 # macOS, plus an Android check. Pushes to main and to the android
 # integration branch are tested; other branches through pull requests.
 on:
   push:
     branches: [main, android]
-    paths-ignore: ["**.md", "docs/**", "LICENSE-*"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE-*", "site/**"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "LICENSE-*"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE-*", "site/**"]
   workflow_dispatch:
 
 concurrency:
