@@ -1,0 +1,39 @@
+Categories:
+  - Multimedia
+  - Remote Controller
+  - Volume
+License: MIT
+AuthorName: Max Aldis
+SourceCode: https://github.com/maldis018/topcontrol
+IssueTracker: https://github.com/maldis018/topcontrol/issues
+Changelog: https://github.com/maldis018/topcontrol/blob/HEAD/CHANGELOG.md
+
+AutoName: Top Control
+
+RepoType: git
+Repo: https://github.com/maldis018/topcontrol.git
+
+Builds:
+  - versionName: 0.6.0
+    versionCode: 600
+    commit: v0.6.0
+    subdir: android/app
+    sudo:
+      - apt-get update
+      - apt-get install -y rustup
+    gradle:
+      - yes
+    build:
+      - rustup toolchain install "$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' ../../Cargo.toml)"
+        --profile minimal --target aarch64-linux-android
+      - rustup default "$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' ../../Cargo.toml)"
+      - cargo install cargo-ndk@4.1.2 --locked
+      - cargo install "cargo-about@$(sed -n 's/^val cargoAboutVersion = "\(.*\)"$/\1/p'
+        build.gradle.kts)" --locked --features cli
+    ndk: 30.0.16248370
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+UpdateCheckData: android/app/build.gradle.kts|versionCode = (\d+)||v(.+)
+CurrentVersion: 0.6.0
+CurrentVersionCode: 600
