@@ -46,7 +46,7 @@ The job decodes the keystore into a private directory under `$RUNNER_TEMP`, pass
 2. `sign-release-apk.sh`, with apksigner and zipalign from build-tools 37.0.0 (the first with v3.2) on JDK 25 (apksigner 37 needs JDK 24 or later for ML-DSA, and fails on JDK 21):
    - `zipalign -P 16 -f 4` (uncompressed native libraries on 16 KB pages);
    - `apksigner rotate` twice, making the lineages `topcontrol` to `topcontrol-hybrid-rsa` and `topcontrol` to `topcontrol-hybrid-mldsa`, with `topcontrol` keeping the rollback capability;
-   - `apksigner sign`: v2 and v3 by `topcontrol`, and a v3.2 hybrid block with `topcontrol-hybrid-rsa` as the classical signer and `topcontrol-hybrid-mldsa` as the PQC signer, each with its lineage. v1 and v4 are off.
+   - `apksigner sign`: v2 and v3 by `topcontrol`, and a v3.2 hybrid block with `topcontrol-hybrid-rsa` as the classical signer and `topcontrol-hybrid-mldsa` as the PQC signer, each with its lineage. v1 and v4 are off. `--alignment-preserved true` keeps apksigner from re-padding the entries, so the signed APK is Gradle's output plus a signing block, byte for byte: F-Droid needs that to publish it (see F-Droid). `test-release-signing.sh` checks it.
 3. `check-apk-signature.sh` fails the job unless the APK is zipaligned, verifies from API 24 up, has v2 and v3 signed by `topcontrol` alone, and has a v3.2 block whose signers are the two pinned hybrid keys with the lineage [`topcontrol`, that key] and rollback kept.
 4. The APK is staged as `topcontrol-android-aarch64.apk`, and the release job gives it a `.sha256` file and both minisign signatures (`.minisig`, `.minisig2`) like every other asset.
 

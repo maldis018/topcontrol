@@ -108,7 +108,12 @@ aligned=$work/aligned.apk
 "$zipalign" -P 16 -f 4 "$unsigned" "$aligned"
 
 mapfile -t baseline < <(key "$BASELINE_ALIAS")
-args=(sign --v1-signing-enabled false --v2-signing-enabled true
+# --alignment-preserved: zipalign above already aligned the APK, and
+# apksigner would otherwise re-pad every stored entry (same alignment,
+# different padding bytes). F-Droid publishes this APK only if its own
+# build of the tag, with this APK's signing block copied on, verifies, so
+# signing must leave every byte before the signing block as Gradle wrote it.
+args=(sign --alignment-preserved true --v1-signing-enabled false --v2-signing-enabled true
       --v3-signing-enabled true --v4-signing-enabled false "${baseline[@]}")
 if [[ $hybrid == true ]]; then
     # topcontrol keeps the rollback capability in both lineages, so a later
