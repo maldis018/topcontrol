@@ -6,9 +6,8 @@ A draft for the owner, who submits it. Nothing in the build reads this folder.
 
 1. Tag the release that ships the Android app (the draft assumes `v0.6.0`, versionCode 600). If it is another version, change `versionName`, `versionCode`, `CurrentVersion` and `CurrentVersionCode` in `dev.aldis.topcontrol.yml`, and rename `fastlane/metadata/android/en-US/changelogs/600.txt` to the new versionCode before tagging (F-Droid reads the fastlane folder from the tag).
 2. Replace `commit: v0.6.0` with the tag's full commit hash (`git rev-parse 'v0.6.0^{commit}'`); F-Droid wants the full hash, not a tag.
-3. Add at least one phone screenshot to `fastlane/metadata/android/en-US/images/phoneScreenshots/` (in the tagged release), or the app won't show on F-Droid's Latest tab.
-4. Fork https://gitlab.com/fdroid/fdroiddata (public fork, unprotected branch), copy `dev.aldis.topcontrol.yml` to `metadata/dev.aldis.topcontrol.yml`, and check it with `fdroid readmeta`, `fdroid lint dev.aldis.topcontrol` and `fdroid rewritemeta dev.aldis.topcontrol` (no changes expected) in the fork. Optionally run `fdroid build` in F-Droid's buildserver container (`registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`, steps as in fdroiddata's `.gitlab-ci.yml` job "fdroid build"); this draft built there from a test tag on 2026-12-10.
-5. Decide on reproducible builds (below) before the first F-Droid build: once F-Droid has published under its own key, switching to your key means users reinstall.
+3. Fork https://gitlab.com/fdroid/fdroiddata (public fork, unprotected branch), copy `dev.aldis.topcontrol.yml` to `metadata/dev.aldis.topcontrol.yml`, and check it with `fdroid readmeta`, `fdroid lint dev.aldis.topcontrol` and `fdroid rewritemeta dev.aldis.topcontrol` (no changes expected) in the fork. Optionally run `fdroid build` in F-Droid's buildserver container (`registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`, steps as in fdroiddata's `.gitlab-ci.yml` job "fdroid build"); this draft built there from a test tag on 2026-12-10.
+4. Decide on reproducible builds (below) before the first F-Droid build: once F-Droid has published under its own key, switching to your key means users reinstall.
 
 Title: `New app: Top Control`
 
