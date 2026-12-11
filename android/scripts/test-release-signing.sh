@@ -136,13 +136,15 @@ run_sign --baseline-only "$input" "$baseline_apk"
 
 # F-Droid publishes our signed APK only if copying its signing block onto
 # its own build of the tag verifies, so signing may change nothing but add
-# the signing block: every byte before it must be the zipaligned input's,
-# then at most the zeros apksigner pads with to start the block on a 4 KB
-# boundary (apksigner re-pads entries unless --alignment-preserved is given).
-"$tools/zipalign" -P 16 -f 4 "$input" "$work/aligned-input.apk"
+# the signing block: every byte before it must be the input's (Gradle's
+# output, which F-Droid rebuilds), then at most the zeros apksigner pads
+# with to start the block on a 4 KB boundary. Comparing with the input
+# itself, not a zipaligned copy, also fails if the script's zipalign step
+# ever rewrites an entry (apksigner re-pads entries unless
+# --alignment-preserved is given).
 for signed_apk in "$hybrid_apk" "$baseline_apk"; do
     ran=$((ran + 1))
-    if out=$(python3 -I - "$work/aligned-input.apk" "$signed_apk" 2>&1 <<'EOF'
+    if out=$(python3 -I - "$input" "$signed_apk" 2>&1 <<'EOF'
 import struct, sys
 def entries(path):
     """The bytes before the APK Signing Block (or the central directory)."""
