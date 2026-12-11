@@ -31,7 +31,7 @@ android {
         // every build fails until it is X*10000 + Y*100 + Z for version X.Y.Z,
         // which rises with every release while Y and Z stay below 100
         // (check-apk-version.sh).
-        versionCode = 500
+        versionCode = 600
         val schemeCode = versionName!!.split('.').map(String::toInt).let { (x, y, z) -> x * 10000 + y * 100 + z }
         if (versionCode != schemeCode) {
             throw GradleException(

@@ -790,7 +790,7 @@ export component MainWindow inherits Window {
 export component SettingsWindow inherits Window {
     title: "Top Control settings";
     icon: @image-url("../../../assets/icon.svg");
-    // Set from Rust (CARGO_PKG_VERSION).
+    // Set from Rust: `v0.6.0 (abc1234)` (display_version in main.rs).
     in property <string> version;
     preferred-width: 520px;
     preferred-height: 600px;

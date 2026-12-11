@@ -656,7 +656,7 @@ fn main() -> Result<()> {
         tracing::warn!(error = %e, "could not set the xdg app id");
     }
     let settings = SettingsWindow::new()?;
-    settings.set_version(env!("CARGO_PKG_VERSION").into());
+    settings.set_version(display_version().into());
     let scene = SceneDialog::new()?;
     wire(&main.global::<Dac>());
     wire(&settings.global::<Dac>());
@@ -879,6 +879,17 @@ fn restart(exe: &Path, hidden: bool) {
     #[cfg(not(unix))]
     if let Err(e) = cmd.spawn() {
         warn!("restart failed: {e}");
+    }
+}
+
+/// The version the settings window shows: `v0.6.0 (abc1234)`, the commit
+/// in its 7-character short form, or just `v0.6.0` when the build had no
+/// git checkout (see build.rs).
+fn display_version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match env!("TOPCONTROL_GIT_SHA") {
+        "" => format!("v{version}"),
+        sha => format!("v{version} ({sha})"),
     }
 }
 
