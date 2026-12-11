@@ -241,6 +241,15 @@ jobs:
       # R8 minifies the release APK; JNA and the UniFFI bindings are reached
       # by name from native code, so check the release dex still has what
       # they need (android/app/proguard-rules.pro), then test the check.
+      # F-Droid reproduces the release APK only without the ART baseline
+      # profile (build.gradle.kts turns its tasks off by name); fail if an
+      # AGP change brings assets/dexopt/ back.
+      - name: release APK has no ART profile
+        run: |
+          if unzip -Z1 android/app/build/outputs/apk/release/app-release-unsigned.apk | grep '^assets/dexopt/'; then
+            echo "::error::the release APK has an ART baseline profile; F-Droid's build won't match it"
+            exit 1
+          fi
       - name: R8 kept what JNA and the UniFFI bindings need
         run: |
           android/scripts/check-r8-jna.py android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/release/app-release-unsigned.apk
