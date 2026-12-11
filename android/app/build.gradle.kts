@@ -113,8 +113,9 @@ dependencies {
 //
 // The native library is built with the checkout and CARGO_HOME remapped to
 // fixed paths (see CargoNdkTask), so the release APK doesn't depend on where
-// it was built. That needs the same tag, Rust toolchain, NDK, cargo-ndk and
-// JDK on both sides (docs/android-release.md, "F-Droid").
+// it was built. That needs the same tag, Rust toolchain, NDK and cargo-ndk on
+// both sides; the JDK didn't matter (17 and 27 gave identical APKs). See
+// docs/android-release.md, "F-Droid".
 // ---------------------------------------------------------------------------
 
 val repoRoot: File = (System.getenv("TOPCTL_REPO_ROOT")?.takeIf { it.isNotBlank() }?.let(::File) ?: rootDir.parentFile)
