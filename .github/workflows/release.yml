@@ -189,8 +189,18 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools platforms;android-37.0 build-tools;36.0.0 build-tools;37.0.0 ndk;30.0.16248370
-      - uses: dtolnay/rust-toolchain@stable
+      # The exact Rust release in android/app/build.gradle.kts
+      # (rustToolchain), which the F-Droid recipe installs too: F-Droid
+      # publishes this APK only if its own build of the tag matches it
+      # byte for byte (docs/android-release.md, "F-Droid").
+      - name: Rust toolchain for the APK
+        id: rust
+        shell: bash
+        # An empty value (the line renamed) fails the next step.
+        run: echo "toolchain=$(sed -n 's/^val rustToolchain = "\(.*\)"$/\1/p' android/app/build.gradle.kts)" >>"$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
           targets: aarch64-linux-android
       - name: cargo-ndk
         run: cargo install cargo-ndk --version 4.1.2 --locked

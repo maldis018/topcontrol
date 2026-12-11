@@ -130,6 +130,14 @@ dependencies {
 // docs/android-release.md, "F-Droid".
 // ---------------------------------------------------------------------------
 
+// The exact Rust release that builds the release APK. release.yml's android
+// job, CI's android (apk) job and the F-Droid recipe read it from this line
+// and install it, so GitHub's APK and F-Droid's build of the same tag match
+// byte for byte: rustc writes its version into the library, so even a point
+// release changes it. Gradle itself builds with whatever cargo it finds. Keep
+// it at or above the workspace rust-version.
+val rustToolchain = "1.100.1"
+
 val repoRoot: File = (System.getenv("TOPCTL_REPO_ROOT")?.takeIf { it.isNotBlank() }?.let(::File) ?: rootDir.parentFile)
     .canonicalFile
 val hostCargoHome: String = (System.getenv("CARGO_HOME")?.takeIf { it.isNotBlank() }?.let(::File)

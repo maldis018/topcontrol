@@ -24,9 +24,9 @@ Builds:
     gradle:
       - yes
     build:
-      - rustup toolchain install "$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' ../../Cargo.toml)"
-        --profile minimal --target aarch64-linux-android
-      - rustup default "$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' ../../Cargo.toml)"
+      - rustup toolchain install "$(sed -n 's/^val rustToolchain = "\(.*\)"$/\1/p'
+        build.gradle.kts)" --profile minimal --target aarch64-linux-android
+      - rustup default "$(sed -n 's/^val rustToolchain = "\(.*\)"$/\1/p' build.gradle.kts)"
       - cargo install cargo-ndk@4.1.2 --locked
       - cargo install "cargo-about@$(sed -n 's/^val cargoAboutVersion = "\(.*\)"$/\1/p'
         build.gradle.kts)" --locked --features cli
