@@ -125,8 +125,9 @@ dependencies {
 //
 // The native library is built with the checkout and CARGO_HOME remapped to
 // fixed paths (see CargoNdkTask), so the release APK doesn't depend on where
-// it was built. That needs the same tag, Rust toolchain, NDK and cargo-ndk on
-// both sides; the JDK didn't matter (17 and 27 gave identical APKs). See
+// it was built. That needs the same tag, Rust toolchain (rustToolchain below),
+// NDK and cargo-ndk on both sides, and a JDK whose zlib compresses like
+// classic zlib (Temurin, Debian's OpenJDK; not one linked against zlib-ng). See
 // docs/android-release.md, "F-Droid".
 // ---------------------------------------------------------------------------
 

@@ -12,6 +12,7 @@ AutoName: Top Control
 
 RepoType: git
 Repo: https://github.com/maldis018/topcontrol.git
+Binaries: https://github.com/maldis018/topcontrol/releases/download/v%v/topcontrol-android-aarch64.apk
 
 Builds:
   - versionName: 0.6.0
@@ -31,6 +32,8 @@ Builds:
       - cargo install "cargo-about@$(sed -n 's/^val cargoAboutVersion = "\(.*\)"$/\1/p'
         build.gradle.kts)" --locked --features cli
     ndk: 30.0.16248370
+
+AllowedAPKSigningKeys: 72fae23cbcd792d6c57d076946076d9070f60dea3215066de52b3d15c99ea0f2
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
