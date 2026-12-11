@@ -17,6 +17,12 @@ All notable changes to Top Control. Versions follow [Semantic Versioning](https:
 
 Known limitations: while the music app is on screen the volume keys change media volume; OEM Quick Settings sliders move media volume; OxygenOS only lets the app change media volume while it's focused; the media session reports PLAYING although it plays nothing (a workaround); the first press after 30 s idle is slower. The first release-signed APK won't install over a debug build: uninstall that once.
 
+### Fixed
+
+- The app icon no longer has a light border around it, on any platform (window, Linux menus and panels, macOS Dock and Finder).
+- macOS app icon: Finder no longer shows a garbled icon at small sizes (list view). The 16 and 32 px sizes are now stored as ARGB, as Apple's `iconutil` writes them.
+- `packaging/make-icons.py` (formerly `packaging/macos/make-icns.py`) now builds the Linux PNGs as well as `AppIcon.icns`, and runs with `uv` alone (resvg and Pillow) instead of ImageMagick.
+
 ## v0.5.0 (2026-12-07)
 
 The first release: a CLI (Linux, macOS and Windows) and a desktop app (Linux and Windows, plus a macOS preview) for TOPPING DACs, tested with the E50 II on firmware 1.69.
