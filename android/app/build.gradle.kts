@@ -42,6 +42,18 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    buildTypes {
+        release {
+            // R8 shrinks and optimizes the release APK, which makes up for the ART
+            // baseline profile it leaves out (see the ArtProfile tasks below).
+            // proguard-rules.pro keeps what JNA and the UniFFI bindings reach by
+            // name from native code.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
     buildFeatures { buildConfig = true }
 
     compileOptions {
@@ -251,6 +263,17 @@ abstract class UniffiBindgenTask : CargoTask() {
             "--language", "kotlin", "--no-format", "--out-dir", out.path,
         )
     }
+}
+
+// No ART baseline profile in the release APK (assets/dexopt/baseline.prof and
+// .profm): it was the only part of the APK that came out different on
+// F-Droid's build server, and F-Droid publishes our signed APK only if its
+// own build of the tag matches it byte for byte (docs/android-release.md,
+// "F-Droid"). The debug APK never had one.
+// The tasks: mergeReleaseArtProfile, expandReleaseArtProfileWildcards (which
+// hands the profile to R8) and compileReleaseArtProfile.
+tasks.matching { it.name.contains("ReleaseArtProfile") }.configureEach {
+    enabled = false
 }
 
 // ---------------------------------------------------------------------------
