@@ -134,6 +134,43 @@ run_sign --baseline-only "$input" "$baseline_apk"
 [[ $sign_status -eq 0 && -f $baseline_apk ]] && ok "baseline-only signing" \
     || not_ok "baseline-only signing exited $sign_status" "$sign_out"
 
+# F-Droid publishes our signed APK only if copying its signing block onto
+# its own build of the tag verifies, so signing may change nothing but add
+# the signing block: every byte before it must be the input's (Gradle's
+# output, which F-Droid rebuilds), then at most the zeros apksigner pads
+# with to start the block on a 4 KB boundary. Comparing with the input
+# itself, not a zipaligned copy, also fails if the script's zipalign step
+# ever rewrites an entry (apksigner re-pads entries unless
+# --alignment-preserved is given).
+for signed_apk in "$hybrid_apk" "$baseline_apk"; do
+    ran=$((ran + 1))
+    if out=$(python3 -I - "$input" "$signed_apk" 2>&1 <<'EOF'
+import struct, sys
+def entries(path):
+    """The bytes before the APK Signing Block (or the central directory)."""
+    data = open(path, "rb").read()
+    eocd = data.rfind(b"PK\x05\x06")
+    cd_offset = struct.unpack_from("<I", data, eocd + 16)[0]
+    if data[cd_offset - 16:cd_offset] == b"APK Sig Block 42":
+        cd_offset -= struct.unpack_from("<Q", data, cd_offset - 24)[0] + 8
+    return data[:cd_offset]
+unsigned, signed = (entries(p) for p in sys.argv[1:])
+padding = signed[len(unsigned):]
+if len(padding) >= 4096 or padding.strip(b"\0"):
+    sys.exit(f"{len(padding)} bytes after the entries are not padding")
+signed = signed[:len(unsigned)]
+if unsigned != signed:
+    first = next((i for i, (a, b) in enumerate(zip(unsigned, signed)) if a != b),
+                 min(len(unsigned), len(signed)))
+    sys.exit(f"first difference at byte {first}")
+EOF
+    ); then
+        ok "signing keeps every byte before the signing block ($(basename "$signed_apk"))"
+    else
+        not_ok "signing changed the APK's entries ($(basename "$signed_apk"))" "$out"
+    fi
+done
+
 for secret in KEYSTORE_B64 KEYSTORE_PASSWORD; do
     out_apk=$work/missing-$secret.apk
     name=ANDROID_${secret/B64/BASE64}

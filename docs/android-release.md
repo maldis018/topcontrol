@@ -20,7 +20,7 @@ SHA-256 certificate fingerprints:
 | `topcontrol-hybrid-rsa` | `F1:FC:B8:E8:3A:58:A2:04:D5:1D:70:FB:62:29:48:6D:0F:11:7F:DA:AC:2F:C3:34:B3:8C:1B:A6:FC:E2:CF:38` |
 | `topcontrol-hybrid-mldsa` | `62:A5:A2:DD:6B:80:F9:D7:13:21:F0:5B:FC:E7:1F:F1:FC:F1:9A:AF:0B:06:EF:81:5D:74:59:00:D6:FF:8B:FC` |
 
-The same three fingerprints are pinned in `release.yml` (step "check the signatures"), so a release signed with any other keystore fails. This page and `release.yml` are the only places that list them (the README links here); keep the two in step.
+The same three fingerprints are pinned in `release.yml` (step "check the signatures"), so a release signed with any other keystore fails. This page and `release.yml` are the only places that list all three (the README links here); keep the two in step. The F-Droid recipe (`android/fdroid/dev.aldis.topcontrol.yml`, `AllowedAPKSigningKeys`) lists the `topcontrol` one, in lower case without colons.
 
 Losing the keystore means no further update can install over an installed copy: users would have to uninstall first. Keep the file and its password backed up, apart from each other.
 
@@ -46,7 +46,7 @@ The job decodes the keystore into a private directory under `$RUNNER_TEMP`, pass
 2. `sign-release-apk.sh`, with apksigner and zipalign from build-tools 37.0.0 (the first with v3.2) on JDK 25 (apksigner 37 needs JDK 24 or later for ML-DSA, and fails on JDK 21):
    - `zipalign -P 16 -f 4` (uncompressed native libraries on 16 KB pages);
    - `apksigner rotate` twice, making the lineages `topcontrol` to `topcontrol-hybrid-rsa` and `topcontrol` to `topcontrol-hybrid-mldsa`, with `topcontrol` keeping the rollback capability;
-   - `apksigner sign`: v2 and v3 by `topcontrol`, and a v3.2 hybrid block with `topcontrol-hybrid-rsa` as the classical signer and `topcontrol-hybrid-mldsa` as the PQC signer, each with its lineage. v1 and v4 are off.
+   - `apksigner sign`: v2 and v3 by `topcontrol`, and a v3.2 hybrid block with `topcontrol-hybrid-rsa` as the classical signer and `topcontrol-hybrid-mldsa` as the PQC signer, each with its lineage. v1 and v4 are off. `--alignment-preserved true` keeps apksigner from re-padding the entries, so the signed APK is Gradle's output plus a signing block, byte for byte: F-Droid needs that to publish it (see F-Droid). `test-release-signing.sh` checks it.
 3. `check-apk-signature.sh` fails the job unless the APK is zipaligned, verifies from API 24 up, has v2 and v3 signed by `topcontrol` alone, and has a v3.2 block whose signers are the two pinned hybrid keys with the lineage [`topcontrol`, that key] and rollback kept.
 4. The APK is staged as `topcontrol-android-aarch64.apk`, and the release job gives it a `.sha256` file and both minisign signatures (`.minisig`, `.minisig2`) like every other asset.
 
@@ -76,7 +76,30 @@ android/scripts/check-apk-signature.sh --baseline 72:FA:E2:3C:... --hybrid-class
 
 ## Versions
 
-The app's versionName is the workspace version in `Cargo.toml` (the one the desktop build checks against the tag), and its versionCode is X*10000 + Y*100 + Z for version X.Y.Z, so 0.6.0 is 600. Both are set in `android/app/build.gradle.kts`. Every release raises the workspace version, so every release raises versionCode, which Android needs to install it as an update. The scheme only rises while the minor and patch numbers stay below 100: `check-apk-version.sh` fails a tag build otherwise (and CI checks the scheme on every pull request), and the workspace version must be plain X.Y.Z (no pre-release suffix) or the Gradle build fails.
+The app's versionName is the workspace version in `Cargo.toml` (the one the desktop build checks against the tag), and its versionCode is X*10000 + Y*100 + Z for version X.Y.Z, so 0.6.0 is 600. Every release raises the workspace version, so every release raises versionCode, which Android needs to install it as an update. The scheme only rises while the minor and patch numbers stay below 100: `check-apk-version.sh` fails a tag build otherwise (and CI checks the scheme on every pull request), and the workspace version must be plain X.Y.Z (no pre-release suffix) or the Gradle build fails.
+
+versionCode is written out as a number (`versionCode = 600`) in `android/app/build.gradle.kts`, because F-Droid's update checker reads it from that line (see F-Droid below) and can't work it out from `Cargo.toml`. So a release bumps two things: the workspace version in `Cargo.toml` and that number. Every Gradle build fails until they agree, with a message naming the number to set (`Version 0.6.0 in Cargo.toml needs versionCode = 600 in android/app/build.gradle.kts (it is 500)`), so a forgotten bump fails CI on the pull request, not the release. `android/scripts/test-gradle-build.sh` tests that check. Add the release's F-Droid changelog, `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` (500 characters at most), in the same change.
+
+## F-Droid
+
+The app is meant for F-Droid's main catalog (planned, not yet submitted). F-Droid builds it from the release tag on its own build server; nothing in this repository uploads anything. The pieces:
+
+- `android/fdroid/dev.aldis.topcontrol.yml`: a draft of the fdroiddata recipe, to copy into a fork of https://gitlab.com/fdroid/fdroiddata as `metadata/dev.aldis.topcontrol.yml`. It installs Debian's `rustup` package and a C compiler for build scripts, the exact Rust release named by `rustToolchain` in `build.gradle.kts`, cargo-ndk 4.1.2 and the cargo-about version in `build.gradle.kts`, then runs `assembleRelease` in `android/app` like CI. Auto update reads versionCode from `build.gradle.kts` and versionName from the tag (`v0.6.0` gives 0.6.0). `Binaries` points at the release's `topcontrol-android-aarch64.apk` and `AllowedAPKSigningKeys` at the `topcontrol` certificate (below). If cargo-ndk's pinned version or the NDK changes in the workflows, change the recipe's in step (in the fdroiddata merge request for that release).
+- `android/fdroid/MERGE_REQUEST.md`: the merge request text and the steps before submitting.
+- `fastlane/metadata/android/en-US/`: the store listing F-Droid reads from each tag (title, short and full description, icon, changelogs, screenshots).
+
+F-Droid publishes our APK, signed with `topcontrol` and the v3.2 hybrid, not one signed with its own key: a reproducible build with signature copying. Its build server builds the tag, downloads the release's `topcontrol-android-aarch64.apk` (`Binaries`), copies that APK's signing block onto its own unsigned build, and publishes the release APK only if the result verifies and its signer is the `topcontrol` certificate in `AllowedAPKSigningKeys` (SHA-256 `72fae23c...99ea0f2`, the v3.0 signer, which is what fdroidserver reads). So F-Droid and GitHub installs are the same APK and update each other. If the two builds differ, F-Droid publishes nothing for that version; it doesn't fall back to its own key.
+
+So a release has to come out of release.yml exactly as F-Droid builds it:
+
+- Publish the GitHub release before F-Droid builds the version (release.yml leaves a draft, whose assets aren't public), and never replace its APK afterwards.
+- The same Rust release on both sides: `rustToolchain` in `android/app/build.gradle.kts` (release.yml's android job, CI's android (apk) job and the recipe all install that exact version; rustc writes its version into the library, so even a point release changes the APK). Raising it is a one-line change that all three follow.
+- The same NDK, cargo-ndk and cargo-about (pinned in `build.gradle.kts`, the workflows and the recipe), and the Gradle wrapper and dependencies the tag names.
+- A JDK whose zlib deflates like classic zlib. Temurin 17 (release.yml) and Debian's OpenJDK 21 (F-Droid's server) gave byte-identical APKs; Homebrew's or Fedora's JDKs, linked against zlib-ng, compress the APK's deflated entries differently, so a local build there won't match F-Droid's (the APK's contents are the same).
+- The release build type as it is: R8 on, and the ART baseline profile tasks off. The profile (`assets/dexopt/baseline.prof` and `.profm`) was the one part F-Droid's server didn't reproduce.
+- Signing that only adds a signing block: `zipalign -P 16 -f 4` is a no-op on Gradle's output, and `apksigner sign --alignment-preserved true` keeps apksigner from re-padding the entries (without it the copied signature doesn't verify). `test-release-signing.sh` checks the signed APK's bytes against its input.
+
+The native library is built with the checkout and CARGO_HOME remapped to fixed paths (`CargoNdkTask` in `build.gradle.kts`), so the build directory doesn't matter. Tested on 2026-12-10 with a local test tag `v0.6.0`: `fdroid build --test --on-server` in F-Droid's `buildserver-trixie` container (fdroidserver at the commit fdroiddata's CI pins, JDK 21, Debian rustup) built an unsigned APK byte-identical to a local build in another directory with Temurin 17; with that local build signed by `sign-release-apk.sh` with throwaway keys made like the release keystore and served as `Binaries`, the container's `fdroid build` reported the binary matched and had the allowed signer (the throwaway baseline). The container's apksigner (Debian's 35.0.2) predates v3.2: it verifies v3.0, warns about one unknown v3 attribute, and leaves the v3.2 block alone; F-Droid publishes the release file, v3.2 included. A build on GitHub's runner itself hasn't been compared yet (the first release will show it; `android/fdroid/MERGE_REQUEST.md` has the steps).
 
 ## Rotation
 
@@ -87,7 +110,7 @@ The app's versionName is the workspace version in `Cargo.toml` (the one the desk
   - `check-apk-signature.sh` accepting the longer lineages, and `test-release-signing.sh` (which makes its throwaway keystore with the same alias names and checks the same lineages) updated with it;
   - the alias names in `sign-release-apk.sh`, the pinned fingerprints in `release.yml` and this page, and both secrets.
 
-  Rotating `topcontrol` also changes the fingerprint registered with Google (below). Test the rotated APK as an update over the current release on a phone before tagging.
+  Rotating `topcontrol` also changes the fingerprint registered with Google (below) and F-Droid's `AllowedAPKSigningKeys` (which then needs the new key added in the fdroiddata recipe before that release). Test the rotated APK as an update over the current release on a phone before tagging.
 
 ## Google Android developer verification
 

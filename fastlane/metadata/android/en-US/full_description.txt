@@ -1,0 +1,26 @@
+Top Control is an unofficial app for the TOPPING E50 II DAC. Plug the DAC into your phone over USB and the app shows its status and changes its settings, talking to the DAC's own control channel directly. It is not made or endorsed by TOPPING, and it works only with the E50 II (tested on firmware 1.69).
+
+<b>What it controls</b>
+* Volume, with a slider and step buttons, within a floor and a ceiling you set
+* Mute, standby, input, output and PEQ preset
+* The phone's volume keys: while media plays through the E50 II, they step the DAC's volume by 0.5 dB, with the app open, in the background and with the screen off (a foreground service with a notification). When media plays somewhere else, such as Bluetooth earbuds, the keys change the phone's volume as usual.
+* Gain staging: on the E50 II, Android's media volume is held at its maximum, after first turning the DAC down by the same amount, so nothing gets louder.
+
+<b>Hearing safety</b>
+* The ceiling is the loudest level the app will ever set. At first start it is the volume the DAC is at.
+* No single change raises the volume by more than 6 dB.
+* Every setting change goes through the same checks as Top Control's desktop app: it is checked against a fresh read of the DAC's settings and confirmed by the DAC afterwards. The app never touches the DAC's firmware update interface.
+
+<b>Known gaps</b>
+* While a music app is on screen, the volume keys change Android's media volume, not the DAC (an Android 15 rule).
+* Some phones' Quick Settings volume sliders move media volume, not the DAC.
+* Some phones (OxygenOS on the OnePlus 15) only let an app change media volume while it is on screen, so the media volume hold after a plug-in in the background waits until the app is opened.
+* To get the volume keys in the background, the app's media session reports that it is playing although it plays nothing. That is a workaround and a future Android release could stop it working.
+* The first key press after 30 seconds without one is slower, because the app reconnects to the DAC first.
+
+<b>Privacy</b>
+The app has no internet permission: no tracking, no ads, no analytics, no accounts. It talks only to the DAC over USB.
+
+Needs Android 10 or later on a 64-bit ARM phone with USB host support. Tested on a OnePlus 15 with Android 17.
+
+Top Control is free software under the MIT or Apache-2.0 license, at your option. The About screen lists the licenses of every component the app ships. The same project has a command-line tool and a desktop app for Linux, macOS and Windows.

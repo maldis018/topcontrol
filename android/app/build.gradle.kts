@@ -26,9 +26,32 @@ android {
         minSdk = 29
         targetSdk = 37
         versionName = Regex("""(?m)^version = "(.*)"$""").find(rootDir.resolveSibling("Cargo.toml").readText())?.groupValues?.get(1)?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) } ?: error("the first version line in Cargo.toml must be x.y.z") // the workspace version, which release.yml checks against the tag
-        versionCode = versionName!!.split('.').map(String::toInt).let { (x, y, z) -> x * 10000 + y * 100 + z } // rises with every release while y and z stay below 100 (check-apk-version.sh)
+        // Written out, because F-Droid's update checker reads it from this line and
+        // can't work it out from Cargo.toml. Raise it with the workspace version:
+        // every build fails until it is X*10000 + Y*100 + Z for version X.Y.Z,
+        // which rises with every release while Y and Z stay below 100
+        // (check-apk-version.sh).
+        versionCode = 500
+        val schemeCode = versionName!!.split('.').map(String::toInt).let { (x, y, z) -> x * 10000 + y * 100 + z }
+        if (versionCode != schemeCode) {
+            throw GradleException(
+                "Version $versionName in Cargo.toml needs versionCode = $schemeCode in android/app/build.gradle.kts (it is $versionCode)",
+            )
+        }
         // The phone (and every current Android phone) is arm64.
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    buildTypes {
+        release {
+            // R8 shrinks and optimizes the release APK, which makes up for the ART
+            // baseline profile it leaves out (see the ArtProfile tasks below).
+            // proguard-rules.pro keeps what JNA and the UniFFI bindings reach by
+            // name from native code.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
     }
 
     buildFeatures { buildConfig = true }
@@ -97,15 +120,34 @@ dependencies {
 //   /home is a symlink to /var/home, and UniFFI's askama templates fail to
 //   resolve through it). Its bin/ goes first on PATH, so build scripts use
 //   rustup's toolchain, which has the Android target.
-// - CARGO (default $CARGO_HOME/bin/cargo).
+// - CARGO (default $CARGO_HOME/bin/cargo if there is one, else cargo on PATH).
 // The NDK is the one AGP resolves for ndkVersion above.
+//
+// The native library is built with the checkout and CARGO_HOME remapped to
+// fixed paths (see CargoNdkTask), so the release APK doesn't depend on where
+// it was built. That needs the same tag, Rust toolchain (rustToolchain below),
+// NDK and cargo-ndk on both sides, and a JDK whose zlib compresses like
+// classic zlib (Temurin, Debian's OpenJDK; not one linked against zlib-ng). See
+// docs/android-release.md, "F-Droid".
 // ---------------------------------------------------------------------------
+
+// The exact Rust release that builds the release APK. release.yml's android
+// job, CI's android (apk) job and the F-Droid recipe read it from this line
+// and install it, so GitHub's APK and F-Droid's build of the same tag match
+// byte for byte: rustc writes its version into the library, so even a point
+// release changes it. Gradle itself builds with whatever cargo it finds. Keep
+// it at or above the workspace rust-version.
+val rustToolchain = "1.100.1"
 
 val repoRoot: File = (System.getenv("TOPCTL_REPO_ROOT")?.takeIf { it.isNotBlank() }?.let(::File) ?: rootDir.parentFile)
     .canonicalFile
 val hostCargoHome: String = (System.getenv("CARGO_HOME")?.takeIf { it.isNotBlank() }?.let(::File)
     ?: File(System.getProperty("user.home"), ".cargo")).canonicalPath
-val hostCargo: String = System.getenv("CARGO")?.takeIf { it.isNotBlank() } ?: "$hostCargoHome/bin/cargo"
+val hostCargo: String = System.getenv("CARGO")?.takeIf { it.isNotBlank() }
+    ?: File(hostCargoHome, "bin/cargo").takeIf { it.canExecute() }?.path
+    // No cargo in CARGO_HOME/bin: Debian's rustup package (what F-Droid's build
+    // server uses) puts it in /usr/bin, so take the one on PATH.
+    ?: "cargo"
 // Every workspace crate, not just topctl-android's dependencies today, so a
 // new dependency can't leave a stale library up to date. Cargo itself
 // decides what to rebuild.
@@ -182,7 +224,35 @@ abstract class CargoNdkTask : CargoTask() {
             "build", "--locked", "-p", "topctl-android",
         )
         if (release.get()) args += "--release"
-        cargo(*args.toTypedArray(), env = mapOf("ANDROID_NDK_HOME" to ndkDir.get().asFile.path))
+        cargo(
+            *args.toTypedArray(),
+            env = mapOf(
+                "ANDROID_NDK_HOME" to ndkDir.get().asFile.path,
+                "CARGO_ENCODED_RUSTFLAGS" to rustflags().joinToString("\u001f"),
+            ),
+        )
+    }
+
+    /**
+     * The caller's rustflags (CARGO_ENCODED_RUSTFLAGS, else RUSTFLAGS, the
+     * order Cargo reads them in; CI sets RUSTFLAGS=-D warnings), plus
+     * remappings of the checkout and CARGO_HOME. Panic messages carry source
+     * paths, those of crates.io crates under CARGO_HOME, so without these the
+     * library would differ with the directory it was built in. Passed encoded,
+     * so a path with spaces stays one argument. Rustflags in Cargo config
+     * files don't apply here: the environment overrides them.
+     */
+    private fun rustflags(): List<String> {
+        val inherited = System.getenv("CARGO_ENCODED_RUSTFLAGS")
+            ?.let { encoded -> if (encoded.isEmpty()) emptyList() else encoded.split('\u001f') }
+            ?: System.getenv("RUSTFLAGS")?.trim()?.takeIf { it.isNotEmpty() }?.split(Regex("""\s+"""))
+            ?: emptyList()
+        // rustc applies the last remapping that matches, so CARGO_HOME's wins
+        // if it is inside the checkout.
+        return inherited + listOf(
+            "--remap-path-prefix=${workDir.get().asFile.path}=/topcontrol",
+            "--remap-path-prefix=${cargoHome.get()}=/cargo",
+        )
     }
 }
 
@@ -202,6 +272,17 @@ abstract class UniffiBindgenTask : CargoTask() {
             "--language", "kotlin", "--no-format", "--out-dir", out.path,
         )
     }
+}
+
+// No ART baseline profile in the release APK (assets/dexopt/baseline.prof and
+// .profm): it was the only part of the APK that came out different on
+// F-Droid's build server, and F-Droid publishes our signed APK only if its
+// own build of the tag matches it byte for byte (docs/android-release.md,
+// "F-Droid"). The debug APK never had one.
+// The tasks: mergeReleaseArtProfile, expandReleaseArtProfileWildcards (which
+// hands the profile to R8) and compileReleaseArtProfile.
+tasks.matching { it.name.contains("ReleaseArtProfile") }.configureEach {
+    enabled = false
 }
 
 // ---------------------------------------------------------------------------

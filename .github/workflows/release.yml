@@ -189,8 +189,18 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools platforms;android-37.0 build-tools;36.0.0 build-tools;37.0.0 ndk;30.0.16248370
-      - uses: dtolnay/rust-toolchain@stable
+      # The exact Rust release in android/app/build.gradle.kts
+      # (rustToolchain), which the F-Droid recipe installs too: F-Droid
+      # publishes this APK only if its own build of the tag matches it
+      # byte for byte (docs/android-release.md, "F-Droid").
+      - name: Rust toolchain for the APK
+        id: rust
+        shell: bash
+        # An empty value (the line renamed) fails the next step.
+        run: echo "toolchain=$(sed -n 's/^val rustToolchain = "\(.*\)"$/\1/p' android/app/build.gradle.kts)" >>"$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ steps.rust.outputs.toolchain }}
           targets: aarch64-linux-android
       - name: cargo-ndk
         run: cargo install cargo-ndk --version 4.1.2 --locked
@@ -203,6 +213,15 @@ jobs:
       - name: release APK
         working-directory: android
         run: ./gradlew assembleRelease
+      # F-Droid reproduces the release APK only without the ART baseline
+      # profile (build.gradle.kts turns its tasks off by name); fail if an
+      # AGP change brings assets/dexopt/ back.
+      - name: release APK has no ART profile
+        run: |
+          if unzip -Z1 android/app/build/outputs/apk/release/app-release-unsigned.apk | grep '^assets/dexopt/'; then
+            echo "::error::the release APK has an ART baseline profile; F-Droid's build won't match it"
+            exit 1
+          fi
       # versionName and versionCode come from the workspace version, which
       # the desktop build checks against the tag; check the APK carries it.
       - name: version matches the tag
