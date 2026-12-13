@@ -331,13 +331,43 @@ static RESTART: AtomicBool = AtomicBool::new(false);
 /// The tallest a window opens: a 1080p screen less a panel and a title bar.
 const MAX_FIT_HEIGHT: f32 = 1000.0;
 
-/// Sizes a window to show its content without scrolling, once, after its
-/// first frame. Not sooner: the height depends on the width (the main
-/// window stacks its columns when narrow, and text wraps), the window system
-/// reports the real width only once the window is up, and Slint switches
-/// between the wide and narrow layouts only when it draws. Leaves the size
-/// alone if the renderer can't report frames.
-fn fit_after_first_frame<C: ComponentHandle + 'static>(c: &C, fit_height: fn(&C) -> f32) {
+/// How the main window gets its size. Only the UI thread uses it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MainFit {
+    /// The user sized it: that size is saved and restored.
+    User,
+    /// To be fitted to its content after its first frame.
+    Pending,
+    /// Fitted to its content at this logical width and height, and fitted
+    /// again when the content's height changes (a note appears or goes).
+    /// Not saved, so the next launch fits it too.
+    Fitted(f32, f32),
+}
+
+thread_local! {
+    static MAIN_FIT: std::cell::Cell<MainFit> = const { std::cell::Cell::new(MainFit::User) };
+}
+
+fn near(size: slint::LogicalSize, width: f32, height: f32) -> bool {
+    (size.width - width).abs() <= 1.0 && (size.height - height).abs() <= 1.0
+}
+
+fn fitted_height(fit_height: f32) -> f32 {
+    fit_height.ceil().clamp(320.0, MAX_FIT_HEIGHT)
+}
+
+/// Sizes a window to show its content without scrolling, after its first
+/// frame, and tells `on_fit` the size. Not sooner: the height depends on
+/// the width (the main window stacks its columns when narrow, and text
+/// wraps), the window system reports the real width only once the window
+/// is up, and Slint switches between the wide and narrow layouts only when
+/// it draws. Returns false, leaving the size alone, if the renderer can't
+/// report frames.
+fn fit_after_first_frame<C: ComponentHandle + 'static>(
+    c: &C,
+    fit_height: fn(&C) -> f32,
+    on_fit: fn(f32, f32),
+) -> bool {
     let weak = c.as_weak();
     let done = std::cell::Cell::new(false);
     let notifier = c.window().set_rendering_notifier(move |state, _| {
@@ -350,20 +380,78 @@ fn fit_after_first_frame<C: ComponentHandle + 'static>(c: &C, fit_height: fn(&C)
         slint::Timer::single_shot(std::time::Duration::ZERO, move || {
             let Some(c) = weak.upgrade() else { return };
             let win = c.window();
-            let width = win.size().to_logical(win.scale_factor()).width;
-            let height = fit_height(&c).ceil().clamp(320.0, MAX_FIT_HEIGHT);
-            win.set_size(slint::LogicalSize::new(width, height));
+            let size = win.size().to_logical(win.scale_factor());
+            let height = fitted_height(fit_height(&c));
+            info!(
+                width = size.width,
+                from = size.height,
+                to = height,
+                "fitting the window to its content"
+            );
+            on_fit(size.width, height);
+            win.set_size(slint::LogicalSize::new(size.width, height));
+            // On Wayland the compositor's first configure can arrive after
+            // this and put the old size back: check once more.
+            let weak = weak.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+                let Some(c) = weak.upgrade() else { return };
+                let win = c.window();
+                let now = win.size().to_logical(win.scale_factor());
+                let height = fitted_height(fit_height(&c));
+                if !near(now, size.width, height) {
+                    info!(
+                        now = now.height,
+                        to = height,
+                        "window size didn't take: fitting again"
+                    );
+                    on_fit(size.width, height);
+                    win.set_size(slint::LogicalSize::new(size.width, height));
+                }
+            });
         });
     });
-    if let Err(e) = notifier {
+    if let Err(e) = &notifier {
         warn!("can't fit the window to its content: {e}");
+    }
+    notifier.is_ok()
+}
+
+/// Fits the main window to its content again after the content's height
+/// changed, if it's still at the size the app gave it.
+fn refit_main(m: &MainWindow) {
+    let MainFit::Fitted(width, height) = MAIN_FIT.get() else {
+        return;
+    };
+    let win = m.window();
+    // Resized by the user, or not settled yet: leave it to remember_size.
+    if !near(win.size().to_logical(win.scale_factor()), width, height) {
+        return;
+    }
+    let new = fitted_height(m.get_fit_height());
+    if (new - height).abs() > 1.0 {
+        MAIN_FIT.set(MainFit::Fitted(width, new));
+        win.set_size(slint::LogicalSize::new(width, new));
     }
 }
 
-/// Remember the main window's logical size (saved on exit).
+/// Remember the main window's logical size (saved on exit), once the user
+/// has sized it; a window the app fitted to its content isn't saved.
 pub fn remember_size(w: &MainWindow) {
     let win = w.window();
     let size = win.size().to_logical(win.scale_factor());
+    match MAIN_FIT.get() {
+        MainFit::Pending => return,
+        MainFit::Fitted(width, height) if near(size, width, height) => return,
+        MainFit::Fitted(..) => {
+            info!(
+                width = size.width,
+                height = size.height,
+                "window resized: keeping that size"
+            );
+            MAIN_FIT.set(MainFit::User);
+        }
+        MainFit::User => {}
+    }
     if size.width >= 100.0 && size.height >= 100.0 {
         app().config.lock().expect("config").window = Some(config::Window {
             width: size.width,
@@ -728,13 +816,24 @@ fn main() -> Result<()> {
     }
     let settings = SettingsWindow::new()?;
     settings.set_version(display_version().into());
-    // A first launch opens the main window at the size that fits its
-    // content; the settings window always opens that way (its size isn't
-    // saved), when the DAC's status lines are known.
+    // The main window fits its content until the user resizes it (then
+    // that size is saved); the settings window always opens that way (its
+    // size isn't saved), when the DAC's status lines are known.
     if config.window.is_none() {
-        fit_after_first_frame(&main, MainWindow::get_fit_height);
+        MAIN_FIT.set(MainFit::Pending);
+        if !fit_after_first_frame(&main, MainWindow::get_fit_height, |w, h| {
+            MAIN_FIT.set(MainFit::Fitted(w, h));
+        }) {
+            MAIN_FIT.set(MainFit::User);
+        }
+        let weak = main.as_weak();
+        main.on_fit_changed(move || {
+            if let Some(m) = weak.upgrade() {
+                refit_main(&m);
+            }
+        });
     }
-    fit_after_first_frame(&settings, SettingsWindow::get_fit_height);
+    fit_after_first_frame(&settings, SettingsWindow::get_fit_height, |_, _| {});
     let scene = SceneDialog::new()?;
     let jump_off = JumpOffDialog::new()?;
     wire(&main.global::<Dac>());

@@ -765,16 +765,21 @@ export component MainWindow inherits Window {
     title: "Top Control";
     icon: @image-url("../../../assets/icon.svg");
     preferred-width: 720px;
-    // Rust sizes the window instead: to fit-height on a first launch, then
-    // to the saved size.
+    // Rust sizes the window instead: to fit-height until the user resizes
+    // it, then to the size they chose.
     preferred-height: 480px;
     min-width: 340px;
     min-height: 320px;
     background: Palette.background;
     property <bool> wide: self.width >= 640px;
     // The height that shows everything without scrolling, at the current
-    // width (narrow stacks the columns), not counting a note.
-    out property <length> fit-height: hdr.preferred-height + body.preferred-height;
+    // width (narrow stacks the columns), note included. Rust fits the
+    // window to it again when it changes (fit-changed).
+    out property <length> fit-height: hdr.preferred-height + (Dac.note != "" ? note.preferred-height : 0px) + body.preferred-height;
+    callback fit-changed();
+    changed fit-height => {
+        root.fit-changed();
+    }
     // Fired on every size change; Rust saves the size once it settles, so
     // an exit that skips the normal shutdown (Cmd-Q on macOS) keeps it.
     callback resized();
@@ -821,7 +826,10 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        if Dac.note != "": Rectangle {
+        // Always there, so fit-height can count it; no height without a note.
+        note := Rectangle {
+            visible: Dac.note != "";
+            height: self.visible ? self.preferred-height : 0px;
             background: Dac.note-is-error ? Colors.danger.with-alpha(0.18) : Colors.warning.with-alpha(0.16);
             HorizontalLayout {
                 padding-left: 14px;
