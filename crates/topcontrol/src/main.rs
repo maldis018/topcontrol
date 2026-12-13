@@ -84,6 +84,8 @@ pub struct AudioState {
     pub hold: String,
     /// Shown in the main window: something the user should know about.
     pub warning: String,
+    /// Shown in the main window too, but not as an error.
+    pub notice: String,
 }
 
 /// Everything the windows and the tray show.
@@ -111,6 +113,12 @@ impl Snap {
                 .settings
                 .as_ref()
                 .is_some_and(|s| s.decode_mode == DecodeMode::Dac)
+    }
+
+    /// What the OS-volume hold depends on: connected, DAC mode, muted.
+    fn hold_inputs(&self) -> (bool, bool, bool) {
+        let muted = self.dac.settings.as_ref().is_some_and(|s| s.muted);
+        (self.dac.connected(), self.dac_fixed(), muted)
     }
 
     pub fn status(&self) -> String {
@@ -269,15 +277,17 @@ impl App {
         }
         let (was, now) = {
             let mut s = self.snap.lock().expect("snap");
-            let was = s.dac_fixed();
+            let was = s.hold_inputs();
             s.dac = st.clone();
-            (was, s.dac_fixed())
+            (was, s.hold_inputs())
         };
+        // The OS-volume hold depends on these but sees no PulseAudio event
+        // when they change (after connecting, muting, switching mode).
         #[cfg(target_os = "linux")]
         if was != now
             && let Some(c) = self.ctl.get()
         {
-            c.dac_fixed(now);
+            c.dac_fixed(now.1);
         }
         #[cfg(not(target_os = "linux"))]
         let _ = (was, now);

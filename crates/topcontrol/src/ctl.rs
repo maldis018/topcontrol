@@ -33,7 +33,8 @@ pub enum Msg {
     Pa,
     PaLost(String),
     Prefs(Prefs),
-    /// The DAC entered (true) or left DAC mode, where its level is fixed.
+    /// The DAC's link, mode or mute changed: whether it is in DAC mode
+    /// (level fixed), re-checked at once.
     DacFixed(bool),
     /// Release the keys and stop; reply when done.
     Shutdown(Sender<()>),
@@ -291,14 +292,9 @@ impl Ctl {
             return Ok(());
         };
         self.state.e50_os = Some((e50.percent(), e50.max_db()));
+        self.state.notice.clear();
         let deficit = -e50.max_db();
-        let plan = hold_plan(
-            self.prefs.hold_os_volume,
-            os_in_dac,
-            self.dac_fixed,
-            e50.at_norm(),
-            deficit,
-        );
+        let plan = hold_plan(self.prefs.hold_os_volume, os_in_dac, e50.at_norm(), deficit);
         let lower_dac_by = match plan {
             Hold::Off => {
                 self.state.hold = format!(
@@ -322,15 +318,6 @@ impl Ctl {
                 self.state.warning.clear();
                 return Ok(());
             }
-            Hold::WaitForPreamp => {
-                // Expected in DAC mode, so not a warning.
-                self.state.hold = format!(
-                    "DAC mode: OS volume left at {:.0}% (the DAC's level is fixed, so it can't be lowered first). It goes back to 100% in preamp mode.",
-                    e50.percent()
-                );
-                self.state.warning.clear();
-                return Ok(());
-            }
             Hold::Restore { lower_dac_by } => lower_dac_by,
         };
         info!(
@@ -338,12 +325,29 @@ impl Ctl {
             db = e50.max_db(),
             "E50 II OS volume is off 100%"
         );
+        let mut lowered = None;
         if let Some(db) = lower_dac_by {
             // Raising the OS volume: lower the DAC by at least as much first.
             let (rtx, rrx) = channel();
             self.dev.send(device::Cmd::LowerBy(db, rtx));
             let failed = match rrx.recv_timeout(Duration::from_secs(15)) {
-                Ok(Ok(())) => None,
+                Ok(Ok(device::Lowered::Fixed)) => {
+                    // Expected in DAC mode, so a notice, not a warning.
+                    self.state.hold = format!(
+                        "DAC mode: OS volume left at {:.0}%. The DAC's level is fixed, so it can't be lowered first; mute the DAC, or switch to preamp mode, and the hold puts it back to 100%.",
+                        e50.percent()
+                    );
+                    self.state.notice = format!(
+                        "The OS volume is at {:.0}%, not 100%. In DAC mode the hold can only raise it while the DAC is muted: mute, then unmute.",
+                        e50.percent()
+                    );
+                    self.state.warning.clear();
+                    return Ok(());
+                }
+                Ok(Ok(l)) => {
+                    lowered = Some(l);
+                    None
+                }
                 Ok(Err(e)) => Some(format!("{e:#}")),
                 Err(_) => Some("timed out".into()),
             };
@@ -361,10 +365,17 @@ impl Ctl {
         info!(pct = after.percent(), "E50 II OS volume put back to 100%");
         self.state.e50_os = Some((after.percent(), after.max_db()));
         if after.at_norm() {
-            self.state.hold = format!(
-                "Holding at 100% (put back from {:.0}%; the DAC was lowered by {deficit:.1} dB first).",
-                e50.percent()
-            );
+            self.state.hold = match lowered {
+                Some(device::Lowered::Muted) => format!(
+                    "Holding at 100% (put back from {:.0}% while the DAC was muted in DAC mode).",
+                    e50.percent()
+                ),
+                Some(_) => format!(
+                    "Holding at 100% (put back from {:.0}%; the DAC was lowered by {deficit:.1} dB first).",
+                    e50.percent()
+                ),
+                None => format!("Holding at 100% (lowered from {:.0}%).", e50.percent()),
+            };
             self.state.warning.clear();
         } else {
             self.state.hold = format!("Hold failed: still {:.0}%.", after.percent());
@@ -381,11 +392,9 @@ enum Hold {
     /// DAC mode, and the user gave the OS volume to the volume keys.
     Paused,
     AtNorm,
-    /// The OS volume is below 100%, and raising it needs the DAC lowered
-    /// first, which DAC mode's fixed level doesn't allow.
-    WaitForPreamp,
     /// Put the OS volume back to 100%, first lowering the DAC by this many
-    /// dB if that raises it.
+    /// dB if that raises it. In DAC mode the device thread answers instead
+    /// (`device::Lowered`): raise only while muted.
     Restore {
         lower_dac_by: Option<f64>,
     },
@@ -393,7 +402,7 @@ enum Hold {
 
 /// `deficit` is how far the OS volume is below 100%, in dB (negative when
 /// above). Hearing safety: never plan a raise without lowering the DAC.
-fn hold_plan(hold: bool, os_in_dac: bool, dac_fixed: bool, at_norm: bool, deficit: f64) -> Hold {
+fn hold_plan(hold: bool, os_in_dac: bool, at_norm: bool, deficit: f64) -> Hold {
     if !hold {
         Hold::Off
     } else if os_in_dac {
@@ -402,8 +411,6 @@ fn hold_plan(hold: bool, os_in_dac: bool, dac_fixed: bool, at_norm: bool, defici
         Hold::AtNorm
     } else if deficit <= 0.0 {
         Hold::Restore { lower_dac_by: None }
-    } else if dac_fixed {
-        Hold::WaitForPreamp
     } else {
         Hold::Restore {
             lower_dac_by: Some(deficit),
@@ -421,34 +428,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dac_mode_never_raises_the_os_volume() {
-        // Below 100% in DAC mode: wait, don't raise (the banner bug).
+    fn a_raise_always_asks_the_dac_first() {
+        // Also in DAC mode: the device thread answers Fixed or Muted.
         assert_eq!(
-            hold_plan(true, false, true, false, 2.7),
-            Hold::WaitForPreamp
-        );
-        // Above 100%, lowering the OS volume is always safe.
-        assert_eq!(
-            hold_plan(true, false, true, false, -1.0),
-            Hold::Restore { lower_dac_by: None }
-        );
-    }
-
-    #[test]
-    fn preamp_mode_lowers_the_dac_before_raising() {
-        assert_eq!(
-            hold_plan(true, false, false, false, 2.7),
+            hold_plan(true, false, false, 2.7),
             Hold::Restore {
                 lower_dac_by: Some(2.7)
             }
         );
-        assert_eq!(hold_plan(true, false, false, true, 0.0), Hold::AtNorm);
+        // Above 100%, lowering the OS volume is always safe.
+        assert_eq!(
+            hold_plan(true, false, false, -1.0),
+            Hold::Restore { lower_dac_by: None }
+        );
+        assert_eq!(hold_plan(true, false, true, 0.0), Hold::AtNorm);
     }
 
     #[test]
     fn the_sub_option_pauses_the_hold_and_off_wins() {
-        assert_eq!(hold_plan(true, true, true, false, 2.7), Hold::Paused);
-        assert_eq!(hold_plan(true, true, true, false, -1.0), Hold::Paused);
-        assert_eq!(hold_plan(false, true, true, false, 2.7), Hold::Off);
+        assert_eq!(hold_plan(true, true, false, 2.7), Hold::Paused);
+        assert_eq!(hold_plan(true, true, false, -1.0), Hold::Paused);
+        assert_eq!(hold_plan(false, true, false, 2.7), Hold::Off);
     }
 }

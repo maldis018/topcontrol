@@ -203,6 +203,9 @@ fn apply(g: &Dac, snap: &Snap) {
     if !snap.audio.warning.is_empty() {
         notes.push(&snap.audio.warning);
     }
+    if !snap.audio.notice.is_empty() {
+        notes.push(&snap.audio.notice);
+    }
     g.set_note(notes.join("  ").into());
     g.set_note_is_error(d.note_is_error || !snap.audio.warning.is_empty());
     let lim = d.limits.unwrap_or_default();

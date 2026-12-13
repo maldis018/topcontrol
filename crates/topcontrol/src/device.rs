@@ -64,10 +64,11 @@ pub enum Cmd {
     ApplyScene(Scene),
     /// Lower the volume by at least this many dB, keeping mute as it was,
     /// and confirm with a fresh snapshot. Used before the OS volume is
-    /// raised by the same amount.
+    /// raised by the same amount. In DAC mode the level can't be lowered,
+    /// so the reply says whether raising is still silent (muted).
     // Sent only by the Linux OS-volume hold (ctl.rs).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    LowerBy(f64, Sender<Result<()>>),
+    LowerBy(f64, Sender<Result<Lowered>>),
     Limits(LimitsChange),
     StepSize(i32),
     /// logind: the system is about to sleep / has woken.
@@ -77,6 +78,18 @@ pub enum Cmd {
     #[cfg_attr(not(unix), allow(dead_code))]
     Wake,
     Quit,
+}
+
+/// The answer to `Cmd::LowerBy`: whether the OS volume may now be raised.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum Lowered {
+    /// Lowered and confirmed: raise away.
+    Done,
+    /// DAC mode, muted: nothing was lowered, but raising is silent.
+    Muted,
+    /// DAC mode, unmuted: the level is fixed, so don't raise.
+    Fixed,
 }
 
 /// A change to the user's limits from the UI.
@@ -423,14 +436,8 @@ impl Dev {
                         }
                         Cmd::ApplyScene(scene) => self.apply_scene(s, &scene)?,
                         Cmd::LowerBy(db, reply) => {
-                            let r = lower_by(s, db);
-                            if let Err(e) = &r {
-                                self.state.set_note(
-                                    format!("Couldn't lower the DAC for the OS-volume hold: {e:#}"),
-                                    true,
-                                );
-                            }
-                            let _ = reply.send(r);
+                            // The hold shows its own status and warning.
+                            let _ = reply.send(lower_by(s, db));
                         }
                     }
                     self.refresh(s)?;
@@ -725,8 +732,25 @@ fn toggle(
 /// Lower the DAC by at least `db`, keeping mute as it was (a volume write
 /// unmutes the DAC, so re-mute straight after if it was muted). Then
 /// confirm the result with a fresh snapshot.
-fn lower_by(s: &Session, db: f64) -> Result<()> {
+/// In DAC mode the volume is fixed: `lower_by` can't lower it, only say
+/// whether the DAC is muted. `None` in preamp mode.
+fn fixed_level(cur: &Settings) -> Option<Lowered> {
+    match (cur.decode_mode, cur.muted) {
+        (DecodeMode::Dac, true) => Some(Lowered::Muted),
+        (DecodeMode::Dac, false) => Some(Lowered::Fixed),
+        _ => None,
+    }
+}
+
+fn lower_by(s: &Session, db: f64) -> Result<Lowered> {
     let cur = s.get_settings(TIMEOUT)?;
+    if let Some(answer) = fixed_level(&cur) {
+        info!(
+            ?answer,
+            "DAC mode: not lowering the DAC for the OS-volume hold"
+        );
+        return Ok(answer);
+    }
     let target = volume::lowered_by(cur.volume, db)
         .ok_or_else(|| anyhow!("the DAC can't go {db:.1} dB below {}", cur.volume))?;
     info!(
@@ -759,7 +783,7 @@ fn lower_by(s: &Session, db: f64) -> Result<()> {
     if cur.muted && !fresh.muted {
         return Err(anyhow!("DAC was muted but isn't after lowering"));
     }
-    Ok(())
+    Ok(Lowered::Done)
 }
 
 /// Apply a pushed change to the cached snapshot. Returns false for changes
@@ -789,6 +813,19 @@ fn apply_change(s: &mut Settings, c: &Change) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dac_mode_answers_the_hold_without_lowering() {
+        let mut words = [0u32; 49];
+        assert_eq!(fixed_level(&Settings::from_words(&words).unwrap()), None);
+        let mut s = Settings::from_words(&words).unwrap();
+        s.decode_mode = DecodeMode::Dac;
+        assert_eq!(fixed_level(&s), Some(Lowered::Fixed));
+        words[10] = 1;
+        let mut s = Settings::from_words(&words).unwrap();
+        s.decode_mode = DecodeMode::Dac;
+        assert_eq!(fixed_level(&s), Some(Lowered::Muted));
+    }
 
     #[test]
     fn loud_settings_mute_first_only_when_unmuted() {
