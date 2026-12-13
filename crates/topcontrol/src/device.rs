@@ -413,6 +413,8 @@ impl Dev {
                             let cur = s.get_settings(TIMEOUT)?;
                             if dsd_locked(setting, &cur) {
                                 self.state.set_note(DSD_LOCKED, true);
+                            } else if let Some(why) = mute_first(setting, value, &cur) {
+                                self.set_loud(s, &cur, setting, value, why)?;
                             } else {
                                 let max_raise = self.limits().max_raise();
                                 let r = write(s, &cur, setting, value, max_raise, TIMEOUT);
@@ -443,6 +445,33 @@ impl Dev {
                 self.publish();
             }
         }
+    }
+
+    /// Mute, then make a louder setting change (DAC mode, high output
+    /// level) that the guard only allows while muted, and say so.
+    fn set_loud(
+        &mut self,
+        s: &Session,
+        cur: &Settings,
+        setting: Setting,
+        value: i32,
+        why: &str,
+    ) -> Result<()> {
+        if let Err(e) = write(s, cur, Setting::Mute, 1, None, TIMEOUT) {
+            return self.note_result("mute", Err(e));
+        }
+        let cur = s.get_settings(TIMEOUT)?;
+        let max_raise = self.limits().max_raise();
+        let r = write(s, &cur, setting, value, max_raise, TIMEOUT);
+        let ok = r.is_ok();
+        self.note_result(&format!("{setting:?}"), r.map(|_| ()))?;
+        if ok {
+            self.state.set_note(
+                format!("Muted first: {why}. Unmute when you're ready."),
+                false,
+            );
+        }
+        Ok(())
     }
 
     fn refresh(&mut self, s: &Session) -> Result<()> {
@@ -610,6 +639,16 @@ fn dsd_locked(setting: Setting, cur: &Settings) -> bool {
     setting == Setting::DsdFilter && cur.output_level == OutputLevel::High
 }
 
+/// The guard allows DAC mode and the high output level only while muted.
+/// The app mutes first instead of refusing; returns why, for the banner.
+fn mute_first(setting: Setting, value: i32, cur: &Settings) -> Option<&'static str> {
+    match guard::check(setting, value, cur, None) {
+        Err(guard::Refusal::DacModeUnmuted) => Some("DAC mode is a fixed, full-level output"),
+        Err(guard::Refusal::HighLevelUnmuted) => Some("the high output level is louder"),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Intent {
     Steps(i32),
@@ -750,6 +789,29 @@ fn apply_change(s: &mut Settings, c: &Change) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loud_settings_mute_first_only_when_unmuted() {
+        let mut words = [0u32; 49];
+        let unmuted = Settings::from_words(&words).unwrap();
+        words[10] = 1;
+        let muted = Settings::from_words(&words).unwrap();
+        let dac = DecodeMode::Dac.raw();
+        let high = OutputLevel::High.raw();
+        assert!(mute_first(Setting::DecodeMode, dac, &unmuted).is_some());
+        assert!(mute_first(Setting::OutputLevel, high, &unmuted).is_some());
+        assert_eq!(mute_first(Setting::DecodeMode, dac, &muted), None);
+        assert_eq!(mute_first(Setting::OutputLevel, high, &muted), None);
+        // Back to preamp or low level is quieter: no mute.
+        assert_eq!(
+            mute_first(Setting::DecodeMode, DecodeMode::Preamp.raw(), &unmuted),
+            None
+        );
+        assert_eq!(
+            mute_first(Setting::OutputLevel, OutputLevel::Low.raw(), &unmuted),
+            None
+        );
+    }
 
     fn saved() -> Limits {
         Limits {
