@@ -328,8 +328,25 @@ fn has_tray() -> bool {
 /// Set when an update is in place; `main` re-executes after shutdown.
 static RESTART: AtomicBool = AtomicBool::new(false);
 
-/// The tallest a window opens: a 1080p screen less a panel and a title bar.
+/// The tallest a window opens, even on a tall screen: a 1080p screen at
+/// 100% less a panel and a title bar.
 const MAX_FIT_HEIGHT: f32 = 1000.0;
+
+/// The shortest a fitted window gets, however short the screen.
+const MIN_FIT_HEIGHT: f32 = 320.0;
+
+/// What a fitted window leaves of the screen's logical height for the
+/// desktop around it: a panel, dock or taskbar (Windows 11's taskbar is 48
+/// px, a KDE panel 44, the GNOME top bar 32, the macOS menu bar 24 to 37)
+/// plus the window's own title bar (about 30 to 40 px), which the
+/// requested size leaves out.
+const SCREEN_MARGIN: f32 = 80.0;
+
+/// The cap when the window's monitor isn't known (not a winit window, or
+/// no monitor reported yet): the shortest common screen, a 1080p screen at
+/// 150% (720 logical px), less `SCREEN_MARGIN`. That also fits a 1366 x
+/// 768 laptop, so the window scrolls rather than running off the screen.
+const UNKNOWN_SCREEN_FIT_HEIGHT: f32 = 640.0;
 
 /// How the main window gets its size. Only the UI thread uses it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -352,8 +369,41 @@ fn near(size: slint::LogicalSize, width: f32, height: f32) -> bool {
     (size.width - width).abs() <= 1.0 && (size.height - height).abs() <= 1.0
 }
 
-fn fitted_height(fit_height: f32) -> f32 {
-    fit_height.ceil().clamp(320.0, MAX_FIT_HEIGHT)
+/// The logical height of the monitor the window is on, if winit knows it.
+fn screen_height(win: &slint::Window) -> Option<f32> {
+    use slint::winit_030::WinitWindowAccessor;
+    win.with_winit_window(|w| {
+        let monitor = w.current_monitor()?;
+        Some((f64::from(monitor.size().height) / monitor.scale_factor()) as f32)
+    })
+    .flatten()
+}
+
+/// The tallest a window can be fitted on a screen of this logical height:
+/// the screen less `SCREEN_MARGIN`, at most `MAX_FIT_HEIGHT`.
+fn fit_cap(screen_height: Option<f32>) -> f32 {
+    match screen_height {
+        Some(h) if h.is_finite() && h > 0.0 => {
+            (h - SCREEN_MARGIN).clamp(MIN_FIT_HEIGHT, MAX_FIT_HEIGHT)
+        }
+        _ => UNKNOWN_SCREEN_FIT_HEIGHT,
+    }
+}
+
+/// The height to give a window whose content is `fit_height` tall, on a
+/// screen of `screen_height` logical px.
+fn fitted_height(fit_height: f32, screen_height: Option<f32>) -> f32 {
+    fit_height
+        .ceil()
+        .clamp(MIN_FIT_HEIGHT, fit_cap(screen_height))
+}
+
+fn fitted_height_for(win: &slint::Window, fit_height: f32) -> f32 {
+    let screen = screen_height(win);
+    if screen.is_none() {
+        info!("window's monitor unknown: capping its height at {UNKNOWN_SCREEN_FIT_HEIGHT}");
+    }
+    fitted_height(fit_height, screen)
 }
 
 /// Sizes a window to show its content without scrolling, after its first
@@ -381,7 +431,7 @@ fn fit_after_first_frame<C: ComponentHandle + 'static>(
             let Some(c) = weak.upgrade() else { return };
             let win = c.window();
             let size = win.size().to_logical(win.scale_factor());
-            let height = fitted_height(fit_height(&c));
+            let height = fitted_height_for(win, fit_height(&c));
             info!(
                 width = size.width,
                 from = size.height,
@@ -397,7 +447,7 @@ fn fit_after_first_frame<C: ComponentHandle + 'static>(
                 let Some(c) = weak.upgrade() else { return };
                 let win = c.window();
                 let now = win.size().to_logical(win.scale_factor());
-                let height = fitted_height(fit_height(&c));
+                let height = fitted_height_for(win, fit_height(&c));
                 if !near(now, size.width, height) {
                     info!(
                         now = now.height,
@@ -427,7 +477,7 @@ fn refit_main(m: &MainWindow) {
     if !near(win.size().to_logical(win.scale_factor()), width, height) {
         return;
     }
-    let new = fitted_height(m.get_fit_height());
+    let new = fitted_height_for(win, m.get_fit_height());
     if (new - height).abs() > 1.0 {
         MAIN_FIT.set(MainFit::Fitted(width, new));
         win.set_size(slint::LogicalSize::new(width, new));
@@ -1123,5 +1173,26 @@ mod tests {
         assert!(!a.restarted);
         assert_eq!(instance_wait(&a), std::time::Duration::ZERO);
         assert!(parse_args_from(["--bogus".to_string()]).is_err());
+    }
+
+    #[test]
+    fn fitted_height_stays_on_the_screen() {
+        // Settings' content on Linux, on a 1366 x 768 laptop and a 1080p
+        // screen at 125% (864 logical px): the screen less the margin.
+        assert_eq!(fitted_height(948.3, Some(768.0)), 688.0);
+        assert_eq!(fitted_height(948.3, Some(864.0)), 784.0);
+        // Content that fits is left alone, rounded up.
+        assert_eq!(fitted_height(600.2, Some(864.0)), 601.0);
+        // A tall screen still stops at MAX_FIT_HEIGHT.
+        assert_eq!(fitted_height(1400.0, Some(2160.0)), MAX_FIT_HEIGHT);
+        // Unknown monitor: the conservative cap.
+        assert_eq!(fitted_height(948.3, None), UNKNOWN_SCREEN_FIT_HEIGHT);
+        assert_eq!(
+            fitted_height(948.3, Some(f32::NAN)),
+            UNKNOWN_SCREEN_FIT_HEIGHT
+        );
+        // A tiny screen and tiny content: never below the minimum.
+        assert_eq!(fitted_height(948.3, Some(300.0)), MIN_FIT_HEIGHT);
+        assert_eq!(fitted_height(100.0, Some(864.0)), MIN_FIT_HEIGHT);
     }
 }

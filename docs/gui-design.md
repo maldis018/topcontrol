@@ -130,7 +130,9 @@ Agreed so far:
 - Slint lays out in logical pixels and applies each monitor's scale factor, including fractional scaling on Wayland, so the window keeps its proportions on HiDPI and low-DPI screens.
 - The window is resizable. Sections use flexible layouts with minimum sizes, and the content has a maximum width so it doesn't stretch on wide screens.
 - Below about 640 logical pixels wide, the two columns stack into one, and the window scrolls if it's shorter than its content.
-- Default size about 720 x 480 logical pixels (900 x 600 physical at 125%), which fits a 1366 x 768 laptop. The app remembers the size; position too where the platform allows (not on Wayland).
+- The main window opens at the height that fits its content, the note banner included, and fits itself again whenever that height changes (a note appears or goes). Once the user resizes it, it stops: the user's size is saved and restored on the next launch, and position too where the platform allows (not on Wayland).
+- The Settings window fits its content when it first opens.
+- Both fitted heights are capped at the height of the screen the window is on, less 80 logical pixels for a panel or taskbar and the title bar, and at 1000 logical pixels. If the screen can't be found, the cap is 640 (a 1080p screen at 150% less the margin). A window shorter than its content scrolls.
 - Text size follows the scale factor. Whether it also follows each OS's separate text-size setting needs checking in the prototype.
 
 ## Open questions

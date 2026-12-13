@@ -14,7 +14,12 @@ anyhow.workspace = true
 serde.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-slint = "1.19"
+# unstable-winit-030: the winit accessor, for the monitor a window is on
+# (its height caps the fitted window, main.rs) and, on macOS, bringing the
+# window to the front when a second copy starts (ui::show_main). It's
+# Slint's unstable API, so it's tied to Slint 1.19 (the lockfile has
+# 1.19.1, and macOS pins i-slint-core to it): bump them together.
+slint = { version = "1.19", features = ["unstable-winit-030"] }
 toml = "1"
 dirs = "6"
 serde_json.workspace = true
@@ -38,9 +43,6 @@ zbus = { version = "5", default-features = false, features = ["blocking-api", "a
 resvg = { version = "0.49", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Bring the window to the front when a second copy starts (ui::show_main).
-# The winit accessor is Slint's unstable API, so it is tied to Slint 1.19.
-slint = { version = "1.19", features = ["unstable-winit-030"] }
 # Reads the accent color: Slint 1.19.1 never gets it on macOS (see
 # src/accent.rs).
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSColor", "NSColorSpace", "objc2-core-foundation"] }
