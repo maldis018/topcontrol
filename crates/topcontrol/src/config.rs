@@ -39,6 +39,9 @@ pub struct Prefs {
     /// Hold the E50 II's OS volume at 100%. Off by default: see
     /// docs/gui-design.md for the hearing-safety rule it follows.
     pub hold_os_volume: bool,
+    /// Part of the hold: in DAC mode (fixed level), give the volume keys
+    /// back to the desktop so they set the OS volume, and pause the hold.
+    pub dac_mode_os_volume: bool,
     /// Start in the tray at login (Linux: an XDG autostart entry).
     pub autostart: bool,
     /// Check GitHub Releases at startup and daily, and install newer
@@ -52,6 +55,7 @@ impl Default for Prefs {
             volume_keys: true,
             key_step: 1,
             hold_os_volume: false,
+            dac_mode_os_volume: false,
             autostart: true,
             auto_update: true,
         }

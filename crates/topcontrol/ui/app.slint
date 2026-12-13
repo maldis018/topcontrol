@@ -43,6 +43,10 @@ export global Dac {
     in-out property <float> ceiling-db: -20;
     in-out property <float> floor-db: -60;
     in property <bool> volume-fixed;
+    // DAC mode: the left column shows the mode instead of the volume.
+    out property <bool> dac-mode: connected && volume-fixed;
+    // Up for a few seconds after a volume change was ignored in DAC mode.
+    in property <bool> fixed-hint;
     // Jump limit (Settings window): the largest raise in one change, or
     // off. jump-known is false until the first connection has set the
     // limits; until then the controls are disabled, so a change here can't
@@ -86,6 +90,7 @@ export global Dac {
     in-out property <bool> keys-enabled: true;
     in-out property <int> key-step-index;
     in-out property <bool> hold-enabled;
+    in-out property <bool> dac-os-volume-enabled;
     in-out property <bool> autostart-enabled: true;
     in-out property <bool> update-enabled: true;
     in property <string> autostart-status;
@@ -444,10 +449,67 @@ component VolumeSlider {
     }
 }
 
+// DAC mode fixes the level, so instead of the volume controls show the
+// mode, mute and standby, and a way back to preamp mode.
+component DacModePanel {
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "DAC mode";
+                font-size: 34px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                color: Palette.foreground;
+            }
+            Text {
+                text: !Dac.powered ? "standby" : (Dac.muted ? "muted" : (Dac.fixed-hint ? "Volume is fixed in DAC mode" : "Fixed, full-level output"));
+                horizontal-alignment: center;
+                color: !Dac.powered || Dac.muted || Dac.fixed-hint ? Colors.warning : Colors.tick;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            Button {
+                text: Dac.muted ? "Unmute" : "Mute";
+                primary: Dac.muted;
+                clicked => {
+                    Dac.toggle-mute();
+                }
+            }
+            Button {
+                text: Dac.powered ? "Standby" : "Wake";
+                clicked => {
+                    Dac.toggle-power();
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            // Preamp mode starts at the DAC's stored volume, which is
+            // always quieter than DAC mode's fixed level.
+            Button {
+                text: "Switch to preamp (" + Dac.volume-db.to-fixed(1) + " dB)";
+                enabled: Dac.powered;
+                clicked => {
+                    Dac.set("decode-mode", 0);
+                }
+            }
+        }
+    }
+}
+
 component LeftColumn {
     VerticalLayout {
         spacing: 10px;
-        HorizontalLayout {
+        if Dac.dac-mode: DacModePanel {
+            min-height: 220px;
+            vertical-stretch: 1;
+        }
+        if !Dac.dac-mode: HorizontalLayout {
             spacing: 8px;
             VerticalLayout {
                 alignment: center;
@@ -460,7 +522,7 @@ component LeftColumn {
                     color: !Dac.connected ? Colors.tick : (Dac.volume-outside ? Colors.outside : Palette.foreground);
                 }
                 Text {
-                    text: !Dac.connected ? "not connected" : (!Dac.powered ? "standby" : (Dac.muted ? "muted" : (Dac.volume-outside ? "outside your limits" : (Dac.volume-fixed ? "DAC mode: fixed level" : " "))));
+                    text: !Dac.connected ? "not connected" : (!Dac.powered ? "standby" : (Dac.muted ? "muted" : (Dac.volume-outside ? "outside your limits" : " ")));
                     color: Dac.muted || !Dac.powered ? Colors.warning : (Dac.volume-outside ? Colors.outside : Colors.tick);
                 }
             }
@@ -484,7 +546,7 @@ component LeftColumn {
                 }
             }
         }
-        HorizontalLayout {
+        if !Dac.dac-mode: HorizontalLayout {
             spacing: 4px;
             min-height: 220px;
             vertical-stretch: 1;
@@ -1020,6 +1082,24 @@ export component SettingsWindow inherits Window {
                                 wrap: word-wrap;
                                 font-size: 11px;
                                 color: Colors.tick;
+                            }
+                            VerticalLayout {
+                                padding-left: 24px;
+                                spacing: 4px;
+                                Switch {
+                                    text: "In DAC mode, the volume keys set the OS volume";
+                                    checked <=> Dac.dac-os-volume-enabled;
+                                    enabled: Dac.hold-enabled;
+                                    toggled => {
+                                        Dac.prefs-changed();
+                                    }
+                                }
+                                Text {
+                                    text: "DAC mode fixes the DAC's level, so the keys go back to Plasma and the hold pauses. The OS volume is digital, so playback is no longer bit-perfect. Back in preamp mode, the app lowers the DAC first, then puts the OS volume back to 100%.";
+                                    wrap: word-wrap;
+                                    font-size: 11px;
+                                    color: Colors.tick;
+                                }
                             }
                             Text {
                                 text: Dac.audio-status;

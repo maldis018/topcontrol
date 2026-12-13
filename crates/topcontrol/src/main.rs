@@ -63,7 +63,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::{Result, anyhow};
 use slint::ComponentHandle;
 use topctl_proto::command::{AUTO_POWER_TIMEOUTS, DIM_SCREEN_TIMEOUTS};
-use topctl_proto::types::Balance;
+use topctl_proto::types::{Balance, DecodeMode};
 use topctl_proto::{Setting, Settings};
 use tracing::{info, warn};
 
@@ -103,6 +103,16 @@ impl Snap {
         self.dac.settings.as_ref().is_none_or(|s| s.powered)
     }
 
+    /// The DAC is connected and in DAC mode, so its level is fixed.
+    pub fn dac_fixed(&self) -> bool {
+        self.dac.connected()
+            && self
+                .dac
+                .settings
+                .as_ref()
+                .is_some_and(|s| s.decode_mode == DecodeMode::Dac)
+    }
+
     pub fn status(&self) -> String {
         match &self.dac.link {
             Link::Searching => "Looking for the E50 II…".into(),
@@ -134,9 +144,13 @@ impl Snap {
             return "Standby".into();
         }
         let mute = if s.muted { ", muted" } else { "" };
+        let level = if s.decode_mode == DecodeMode::Dac {
+            "DAC mode (fixed level)".to_owned()
+        } else {
+            s.volume.to_string()
+        };
         format!(
-            "{}{mute}\n{} · {}",
-            s.volume,
+            "{level}{mute}\n{} · {}",
             input_label(s),
             s.sample_rate.label()
         )
@@ -253,7 +267,20 @@ impl App {
         if save {
             self.save();
         }
-        self.snap.lock().expect("snap").dac = st.clone();
+        let (was, now) = {
+            let mut s = self.snap.lock().expect("snap");
+            let was = s.dac_fixed();
+            s.dac = st.clone();
+            (was, s.dac_fixed())
+        };
+        #[cfg(target_os = "linux")]
+        if was != now
+            && let Some(c) = self.ctl.get()
+        {
+            c.dac_fixed(now);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (was, now);
         self.publish();
     }
 }
@@ -432,6 +459,7 @@ fn wire(g: &Dac) {
                 volume_keys: g.get_keys_enabled(),
                 key_step: if g.get_key_step_index() == 1 { 2 } else { 1 },
                 hold_os_volume: g.get_hold_enabled(),
+                dac_mode_os_volume: g.get_dac_os_volume_enabled(),
                 autostart: g.get_autostart_enabled(),
                 auto_update: g.get_update_enabled(),
             };
@@ -850,6 +878,8 @@ fn main() -> Result<()> {
             app().publish();
         }) {
             Ok(h) => {
+                // A change reported before the handle was set went nowhere.
+                h.dac_fixed(app_.snap.lock().expect("snap").dac_fixed());
                 let _ = app_.ctl.set(h);
             }
             Err(e) => warn!("audio controller: {e:#}"),

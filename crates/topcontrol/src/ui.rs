@@ -1,9 +1,10 @@
 //! Bridge between the app state and the Slint windows. Windows live on the
 //! UI thread; other threads reach them through `invoke_from_event_loop`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use topctl_device::volume::{JUMP_MAX_DB, JUMP_MIN_DB};
 use topctl_proto::command::{
     AUTO_POWER_TIMEOUTS, DIM_SCREEN_TIMEOUTS, DSD_FILTER_NAMES, PCM_FILTER_NAMES,
@@ -21,8 +22,23 @@ pub struct Windows {
     pub jump_off: JumpOffDialog,
 }
 
+/// How long the "volume is fixed" hint stays up after a volume change is
+/// ignored in DAC mode.
+const FIXED_HINT_FOR: Duration = Duration::from_secs(5);
+
+/// The hint count last shown (`DacState::fixed_hint`) and the timer that
+/// hides the hint again.
+struct FixedHint {
+    seen: Cell<u32>,
+    timer: Timer,
+}
+
 thread_local! {
     static WINDOWS: RefCell<Option<Windows>> = const { RefCell::new(None) };
+    static FIXED_HINT: FixedHint = FixedHint {
+        seen: Cell::new(0),
+        timer: Timer::default(),
+    };
 }
 
 pub fn install(w: Windows) {
@@ -48,6 +64,25 @@ pub fn update(snap: Snap) {
         apply(&w.main.global::<Dac>(), &snap);
         apply(&w.settings.global::<Dac>(), &snap);
         apply(&w.scene.global::<Dac>(), &snap);
+        fixed_hint(w, snap.dac.fixed_hint);
+    });
+}
+
+/// Show the hint for `FIXED_HINT_FOR` after each newly ignored volume
+/// change; another one restarts the countdown.
+fn fixed_hint(w: &Windows, count: u32) {
+    FIXED_HINT.with(|h| {
+        if h.seen.replace(count) == count {
+            return;
+        }
+        w.main.global::<Dac>().set_fixed_hint(true);
+        let main = w.main.as_weak();
+        h.timer
+            .start(TimerMode::SingleShot, FIXED_HINT_FOR, move || {
+                if let Some(m) = main.upgrade() {
+                    m.global::<Dac>().set_fixed_hint(false);
+                }
+            });
     });
 }
 
@@ -181,6 +216,7 @@ fn apply(g: &Dac, snap: &Snap) {
     g.set_keys_enabled(snap.prefs.volume_keys);
     g.set_key_step_index(i32::from(snap.prefs.key_step.clamp(1, 2)) - 1);
     g.set_hold_enabled(snap.prefs.hold_os_volume);
+    g.set_dac_os_volume_enabled(snap.prefs.dac_mode_os_volume);
     g.set_autostart_enabled(snap.prefs.autostart);
     g.set_update_enabled(snap.prefs.auto_update);
     g.set_autostart_status(snap.autostart.as_str().into());

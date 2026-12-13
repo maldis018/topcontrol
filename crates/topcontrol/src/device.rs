@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow};
 use topctl_device::guard::{self, GuardedError};
 use topctl_device::{Incoming, Session, SessionConfig};
-use topctl_proto::types::OutputLevel;
+use topctl_proto::types::{DecodeMode, OutputLevel};
 use topctl_proto::{Change, Event, Setting, Settings, Volume};
 use tracing::{debug, info, warn};
 
@@ -111,6 +111,9 @@ pub struct DacState {
     pub volume_ack: i32,
     /// Level of the volume write in flight, shown until it is confirmed.
     pub volume_target: Option<f64>,
+    /// Counts volume changes ignored because DAC mode fixes the level. The
+    /// window shows a short hint each time it goes up, instead of an error.
+    pub fixed_hint: u32,
 }
 
 impl DacState {
@@ -479,6 +482,13 @@ impl Dev {
             }
         }
         let cur = s.get_settings(TIMEOUT)?;
+        if cur.decode_mode == DecodeMode::Dac {
+            // The DAC would refuse the write: say so quietly instead.
+            self.state.fixed_hint = self.state.fixed_hint.wrapping_add(1);
+            self.state.settings = Some(cur);
+            self.state.set_note("", false);
+            return Ok(());
+        }
         let lim = self.limits();
         let plan = match intent {
             Intent::Steps(n) => volume::step(cur.volume, n, lim),

@@ -7,7 +7,9 @@
 //! Hearing safety: the OS volume is never raised before the DAC has been
 //! lowered by at least the same amount, confirmed by a fresh snapshot
 //! (`device::Cmd::LowerBy`). If that fails, the OS volume is left alone and
-//! the app warns.
+//! the app warns. In DAC mode the level is fixed and can't be lowered, so
+//! the hold waits for preamp mode instead (or, if the user chose it, pauses
+//! and leaves the volume keys to the desktop).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -31,6 +33,8 @@ pub enum Msg {
     Pa,
     PaLost(String),
     Prefs(Prefs),
+    /// The DAC entered (true) or left DAC mode, where its level is fixed.
+    DacFixed(bool),
     /// Release the keys and stop; reply when done.
     Shutdown(Sender<()>),
 }
@@ -43,6 +47,10 @@ pub struct Handle {
 impl Handle {
     pub fn prefs(&self, p: Prefs) {
         let _ = self.tx.send(Msg::Prefs(p));
+    }
+
+    pub fn dac_fixed(&self, fixed: bool) {
+        let _ = self.tx.send(Msg::DacFixed(fixed));
     }
 
     /// Release the keys; waits up to `timeout`.
@@ -90,6 +98,7 @@ pub fn spawn(
                 kga,
                 key_tx,
                 listening: false,
+                dac_fixed: false,
                 state: AudioState::default(),
                 on_state: Box::new(on_state),
             };
@@ -106,6 +115,8 @@ struct Ctl {
     kga: KGlobalAccel,
     key_tx: Sender<(keys::Key, keys::Press)>,
     listening: bool,
+    /// The DAC is in DAC mode: its level is fixed and can't be lowered.
+    dac_fixed: bool,
     state: AudioState,
     on_state: Box<dyn Fn(&AudioState) + Send>,
 }
@@ -151,6 +162,7 @@ impl Ctl {
                                     return;
                                 }
                                 Msg::Prefs(p) => self.prefs = p,
+                                Msg::DacFixed(f) => self.dac_fixed = f,
                                 Msg::PaLost(why) => {
                                     warn!("PulseAudio event stream: {why}");
                                     lost = true;
@@ -178,6 +190,10 @@ impl Ctl {
             }
             Ok(Msg::Prefs(p)) => {
                 self.prefs = p;
+                Some(false)
+            }
+            Ok(Msg::DacFixed(f)) => {
+                self.dac_fixed = f;
                 Some(false)
             }
             Ok(_) | Err(RecvTimeoutError::Timeout) => None,
@@ -234,8 +250,13 @@ impl Ctl {
         }
         self.state.default_is_e50 = is_e50;
 
+        // In DAC mode, if the user chose it, the keys go back to the desktop
+        // for the OS volume and the hold pauses.
+        let os_in_dac =
+            self.dac_fixed && self.prefs.hold_os_volume && self.prefs.dac_mode_os_volume;
         // Keys follow the default output.
-        let want = is_e50 && self.prefs.volume_keys && !SHUTTING_DOWN.load(Ordering::SeqCst);
+        let want =
+            is_e50 && self.prefs.volume_keys && !os_in_dac && !SHUTTING_DOWN.load(Ordering::SeqCst);
         if want && !self.kga.is_taken() {
             match self.kga.take_over() {
                 Ok(()) => info!("volume keys taken over: {}", self.kga.describe()),
@@ -257,6 +278,8 @@ impl Ctl {
             "Volume keys: off (Plasma controls the OS volume).".into()
         } else if !is_e50 {
             "Volume keys: Plasma (the E50 II is not the default output).".into()
+        } else if os_in_dac {
+            "Volume keys: Plasma, for the OS volume (the DAC is in DAC mode).".into()
         } else {
             "Volume keys: Plasma (taking them over failed; see the log).".into()
         };
@@ -268,30 +291,57 @@ impl Ctl {
             return Ok(());
         };
         self.state.e50_os = Some((e50.percent(), e50.max_db()));
-        if !self.prefs.hold_os_volume {
-            self.state.hold = format!(
-                "E50 II OS volume {:.0}% ({:.1} dB). Hold off.",
-                e50.percent(),
-                e50.max_db()
-            );
-            self.state.warning.clear();
-            return Ok(());
-        }
-        if e50.at_norm() {
-            self.state.hold = "Holding the E50 II's OS volume at 100%.".into();
-            self.state.warning.clear();
-            return Ok(());
-        }
         let deficit = -e50.max_db();
+        let plan = hold_plan(
+            self.prefs.hold_os_volume,
+            os_in_dac,
+            self.dac_fixed,
+            e50.at_norm(),
+            deficit,
+        );
+        let lower_dac_by = match plan {
+            Hold::Off => {
+                self.state.hold = format!(
+                    "E50 II OS volume {:.0}% ({:.1} dB). Hold off.",
+                    e50.percent(),
+                    e50.max_db()
+                );
+                self.state.warning.clear();
+                return Ok(());
+            }
+            Hold::Paused => {
+                self.state.hold = format!(
+                    "DAC mode: hold paused, the volume keys set the OS volume ({:.0}%). Back in preamp mode, the DAC is lowered first, then the OS volume goes back to 100%.",
+                    e50.percent()
+                );
+                self.state.warning.clear();
+                return Ok(());
+            }
+            Hold::AtNorm => {
+                self.state.hold = "Holding the E50 II's OS volume at 100%.".into();
+                self.state.warning.clear();
+                return Ok(());
+            }
+            Hold::WaitForPreamp => {
+                // Expected in DAC mode, so not a warning.
+                self.state.hold = format!(
+                    "DAC mode: OS volume left at {:.0}% (the DAC's level is fixed, so it can't be lowered first). It goes back to 100% in preamp mode.",
+                    e50.percent()
+                );
+                self.state.warning.clear();
+                return Ok(());
+            }
+            Hold::Restore { lower_dac_by } => lower_dac_by,
+        };
         info!(
             pct = e50.percent(),
             db = e50.max_db(),
             "E50 II OS volume is off 100%"
         );
-        if deficit > 0.0 {
+        if let Some(db) = lower_dac_by {
             // Raising the OS volume: lower the DAC by at least as much first.
             let (rtx, rrx) = channel();
-            self.dev.send(device::Cmd::LowerBy(deficit, rtx));
+            self.dev.send(device::Cmd::LowerBy(db, rtx));
             let failed = match rrx.recv_timeout(Duration::from_secs(15)) {
                 Ok(Ok(())) => None,
                 Ok(Err(e)) => Some(format!("{e:#}")),
@@ -324,7 +374,81 @@ impl Ctl {
     }
 }
 
+/// What the hold does with the E50 II's OS volume.
+#[derive(Debug, PartialEq)]
+enum Hold {
+    Off,
+    /// DAC mode, and the user gave the OS volume to the volume keys.
+    Paused,
+    AtNorm,
+    /// The OS volume is below 100%, and raising it needs the DAC lowered
+    /// first, which DAC mode's fixed level doesn't allow.
+    WaitForPreamp,
+    /// Put the OS volume back to 100%, first lowering the DAC by this many
+    /// dB if that raises it.
+    Restore {
+        lower_dac_by: Option<f64>,
+    },
+}
+
+/// `deficit` is how far the OS volume is below 100%, in dB (negative when
+/// above). Hearing safety: never plan a raise without lowering the DAC.
+fn hold_plan(hold: bool, os_in_dac: bool, dac_fixed: bool, at_norm: bool, deficit: f64) -> Hold {
+    if !hold {
+        Hold::Off
+    } else if os_in_dac {
+        Hold::Paused
+    } else if at_norm {
+        Hold::AtNorm
+    } else if deficit <= 0.0 {
+        Hold::Restore { lower_dac_by: None }
+    } else if dac_fixed {
+        Hold::WaitForPreamp
+    } else {
+        Hold::Restore {
+            lower_dac_by: Some(deficit),
+        }
+    }
+}
+
 fn find_e50(cmd: &mut Conn) -> Result<Option<audio::Sink>> {
     let sinks = cmd.sinks().map_err(|e| anyhow!("list sinks: {e:#}"))?;
     Ok(sinks.into_iter().find(|s| s.is_e50))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dac_mode_never_raises_the_os_volume() {
+        // Below 100% in DAC mode: wait, don't raise (the banner bug).
+        assert_eq!(
+            hold_plan(true, false, true, false, 2.7),
+            Hold::WaitForPreamp
+        );
+        // Above 100%, lowering the OS volume is always safe.
+        assert_eq!(
+            hold_plan(true, false, true, false, -1.0),
+            Hold::Restore { lower_dac_by: None }
+        );
+    }
+
+    #[test]
+    fn preamp_mode_lowers_the_dac_before_raising() {
+        assert_eq!(
+            hold_plan(true, false, false, false, 2.7),
+            Hold::Restore {
+                lower_dac_by: Some(2.7)
+            }
+        );
+        assert_eq!(hold_plan(true, false, false, true, 0.0), Hold::AtNorm);
+    }
+
+    #[test]
+    fn the_sub_option_pauses_the_hold_and_off_wins() {
+        assert_eq!(hold_plan(true, true, true, false, 2.7), Hold::Paused);
+        assert_eq!(hold_plan(true, true, true, false, -1.0), Hold::Paused);
+        assert_eq!(hold_plan(false, true, true, false, 2.7), Hold::Off);
+    }
 }
