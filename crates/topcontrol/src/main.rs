@@ -291,6 +291,38 @@ fn has_tray() -> bool {
 /// Set when an update is in place; `main` re-executes after shutdown.
 static RESTART: AtomicBool = AtomicBool::new(false);
 
+/// The tallest a window opens: a 1080p screen less a panel and a title bar.
+const MAX_FIT_HEIGHT: f32 = 1000.0;
+
+/// Sizes a window to show its content without scrolling, once, after its
+/// first frame. Not sooner: the height depends on the width (the main
+/// window stacks its columns when narrow, and text wraps), the window system
+/// reports the real width only once the window is up, and Slint switches
+/// between the wide and narrow layouts only when it draws. Leaves the size
+/// alone if the renderer can't report frames.
+fn fit_after_first_frame<C: ComponentHandle + 'static>(c: &C, fit_height: fn(&C) -> f32) {
+    let weak = c.as_weak();
+    let done = std::cell::Cell::new(false);
+    let notifier = c.window().set_rendering_notifier(move |state, _| {
+        if done.get() || !matches!(state, slint::RenderingState::AfterRendering) {
+            return;
+        }
+        done.set(true);
+        // Resize outside the renderer's callback.
+        let weak = weak.clone();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            let Some(c) = weak.upgrade() else { return };
+            let win = c.window();
+            let width = win.size().to_logical(win.scale_factor()).width;
+            let height = fit_height(&c).ceil().clamp(320.0, MAX_FIT_HEIGHT);
+            win.set_size(slint::LogicalSize::new(width, height));
+        });
+    });
+    if let Err(e) = notifier {
+        warn!("can't fit the window to its content: {e}");
+    }
+}
+
 /// Remember the main window's logical size (saved on exit).
 pub fn remember_size(w: &MainWindow) {
     let win = w.window();
@@ -658,6 +690,13 @@ fn main() -> Result<()> {
     }
     let settings = SettingsWindow::new()?;
     settings.set_version(display_version().into());
+    // A first launch opens the main window at the size that fits its
+    // content; the settings window always opens that way (its size isn't
+    // saved), when the DAC's status lines are known.
+    if config.window.is_none() {
+        fit_after_first_frame(&main, MainWindow::get_fit_height);
+    }
+    fit_after_first_frame(&settings, SettingsWindow::get_fit_height);
     let scene = SceneDialog::new()?;
     let jump_off = JumpOffDialog::new()?;
     wire(&main.global::<Dac>());
