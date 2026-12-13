@@ -187,11 +187,34 @@ mod tests {
         fn corrupted_crc_rejected(cmd: u16, data: u32, flip in 0usize..9, bit in 0u8..8) {
             let f = Frame { kind: FrameKind::WriteNack, total: 1, cur: 1, cmd, data };
             let mut bytes = f.encode(true);
+            // A frame whose CRC happens to be zero goes out with no check
+            // (zero means "no CRC" on the wire), so nothing can catch a flip
+            // in it: see zero_crc_frame_carries_no_check.
+            prop_assume!(bytes[11..13] != [0, 0]);
             bytes[2 + flip] ^= 1 << bit;
             // Flipping a covered byte must not decode silently to a frame
             // carrying a different value.
             prop_assert!(Frame::decode(&bytes).is_err());
         }
+    }
+
+    /// About one frame in 65536 has a CRC of zero, which the wire format
+    /// reads as "no CRC" (what the web app sends). Such a frame can't be
+    /// checked, so a corrupted copy decodes: a limit of the protocol, not a
+    /// decoder bug. Found by corrupted_crc_rejected on CI.
+    #[test]
+    fn zero_crc_frame_carries_no_check() {
+        let f = Frame {
+            kind: FrameKind::WriteNack,
+            total: 1,
+            cur: 1,
+            cmd: 21170,
+            data: 528_269_213,
+        };
+        let mut bytes = f.encode(true);
+        assert_eq!(bytes[11..13], [0, 0], "this frame's CRC is zero");
+        bytes[2] ^= 1;
+        assert!(Frame::decode(&bytes).unwrap().is_some());
     }
 
     #[test]
