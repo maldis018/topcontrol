@@ -22,13 +22,13 @@ Slint's Fluent style does most of the work: it reads the system accent and tints
 
 Slint doesn't use the accent as is. It takes the accent's hue and chroma in Oklch and keeps the lightness of Fluent's default accent for the theme (`#005FB8` light, `#60CDFF` dark). The highlight is then always about as light or dark as before, so it keeps its contrast with the window and with the text on primary buttons. A yellow accent becomes a dark gold on a light theme, for example. Grays (macOS Graphite, white, black) give a neutral gray.
 
-`tests/accent.rs` checks 18 desktop accents on both themes: the highlight against the window background (at least 3:1), primary-button text on it (at least 4.5:1), and the hue staying within 25 degrees of the accent. Very bright accents such as Windows gold can't be shown at Fluent's dark-theme lightness, so their hue moves a little when clipped.
+`tests/accent.rs` checks 19 desktop accents on both themes: the highlight against the window background (at least 3:1), primary-button text on it (at least 4.5:1), and the hue staying within 25 degrees of the accent. Very bright accents such as Windows gold can't be shown at Fluent's dark-theme lightness, so their hue moves a little when clipped.
 
 ## Hearing-safety cues
 
 The warning for a volume outside the markers mustn't look like the normal level:
 
-- **Color:** amber, unless the accent's hue is within 40 degrees of amber and red is further from it (yellow and gold accents). Then it's red. Orange and red accents keep amber. The test checks that the warning is always at least 20 degrees of hue away from the accent and at least 3:1 against the background.
+- **Color:** amber, unless the highlight's hue is within 40 degrees of amber and red is further from it. Then it's red. Hues are Oklch and taken after the tint, which can move an accent's hue when it clips. Yellow and gold accents get red; red and blue keep amber. Orange sits near the switch point (a hue of about 45 on the light theme and 52 on the dark one): on the light theme the oranges tested (Breeze `#f67400`, Plasma's accent swatch `#e9643a`, macOS `#f7821b`) all keep amber, and on the dark theme Breeze and macOS orange get red while Plasma's swatch keeps amber. The test checks that the warning is always at least 20 degrees of hue away from the accent and at least 3:1 against the background.
 - **Shape:** the slider handle turns square and outlined, the ruler's value line gets thicker, and the dB reading gets a ⚠. None of these depend on color.
 - **Ceiling marker:** outlined, so it stays distinct from the gray floor marker even with a gray accent.
 

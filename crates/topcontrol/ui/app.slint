@@ -180,9 +180,9 @@ global Scale {
 // and dark themes. With no accent reported it's Fluent's blue, as before.
 // Exported so Rust can set `system-accent` and tests can read the result.
 export global Colors {
-    // Set from Rust on Windows only (src/accent.rs), so an accent change
-    // shows at once: Slint re-reads it only when light or dark changes.
-    // Transparent means "use the Palette".
+    // Set from Rust on Windows and macOS only (src/accent.rs): on Windows
+    // Slint re-reads the accent only when light or dark changes, and on
+    // macOS it never gets it. Transparent means "use the Palette".
     in property <color> system-accent: transparent;
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     out property <color> accent: system-accent.alpha > 0 ? root.tint(system-accent) : Palette.accent-background;

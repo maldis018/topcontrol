@@ -1,6 +1,6 @@
-//! Volume targets for the apps built on this crate (today the desktop GUI;
-//! kept here so other front ends, such as a planned Android app, can share
-//! them): the user's floor and ceiling, their jump limit, and scale steps.
+//! Volume targets shared by the apps built on this crate (the desktop GUI
+//! and the Android app's `topctl-android`): the user's floor and ceiling,
+//! their jump limit, and scale steps.
 //! Pure functions, so they are unit tested.
 //!
 //! Rules (docs/gui-design.md):

@@ -10,10 +10,13 @@ use slint::{Color, ComponentHandle};
 slint::include_modules!();
 
 /// Accents the desktops ship: Plasma, GNOME 47, Windows and macOS, plus
-/// the extremes.
+/// the extremes. "Plasma orange" is Breeze's orange (#f67400); the orange
+/// swatch in Plasma's accent picker is #e9643a (plasma-workspace,
+/// kcms/colors/ui/AccentColorUI.qml).
 const ACCENTS: &[(&str, u32)] = &[
     ("Plasma blue", 0x3daee9),
     ("Plasma orange", 0xf67400),
+    ("Plasma swatch orange", 0xe9643a),
     ("Plasma yellow", 0xfdbc4b),
     ("Plasma red", 0xda4453),
     ("Plasma green", 0x27ae60),
@@ -148,10 +151,26 @@ fn accent_color() {
 
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 
-    // A yellow accent moves the warning to red; red and blue keep amber.
+    // The warning turns red when the tinted accent's hue is within 40
+    // degrees of amber's and further from red's. Yellow does on both themes,
+    // red and blue never do. Orange sits near the switch point (in Oklch, a
+    // hue of about 45 on the light theme and 52 on the dark one), and the
+    // tint moves its hue when it clips: on the light theme every orange
+    // here lands at 35 to 40 and keeps amber; on the dark theme Breeze and
+    // macOS orange land at 56 and 60 and get red. Values from ACCENTS above.
+    let cases: &[(u32, bool, bool)] = &[
+        // (accent, red on light, red on dark)
+        (0xfdbc4b, true, true),   // Plasma yellow
+        (0xda4453, false, false), // Plasma red
+        (0x3daee9, false, false), // Plasma blue
+        (0xf67400, false, true),  // Plasma (Breeze) orange
+        (0xe9643a, false, false), // Plasma swatch orange
+        (0xf7821b, false, true),  // macOS orange
+    ];
     for dark in [false, true] {
         set_dark(&ui, dark);
-        for (v, red) in [(0xfdbc4b, true), (0xda4453, false), (0x3daee9, false)] {
+        for &(v, red_light, red_dark) in cases {
+            let red = if dark { red_dark } else { red_light };
             i_slint_backend_testing::set_system_accent_color(rgb(v));
             let want = if red {
                 colors.get_danger()
