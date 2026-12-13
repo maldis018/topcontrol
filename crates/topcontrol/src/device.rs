@@ -519,10 +519,12 @@ impl Dev {
         }
         let cur = s.get_settings(TIMEOUT)?;
         if cur.decode_mode == DecodeMode::Dac {
-            // The DAC would refuse the write: say so quietly instead.
+            // The DAC would refuse the write: say so quietly instead, with
+            // the fixed-volume hint. The note stays as it is: it may be the
+            // "Muted first" notice from switching to DAC mode, or an error
+            // the user hasn't read yet.
             self.state.fixed_hint = self.state.fixed_hint.wrapping_add(1);
             self.state.settings = Some(cur);
-            self.state.set_note("", false);
             return Ok(());
         }
         let lim = self.limits();
@@ -813,6 +815,187 @@ fn apply_change(s: &mut Settings, c: &Change) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+    use topctl_device::transport::Mock;
+    use topctl_proto::command::{HANDSHAKE_READ, id};
+    use topctl_proto::frame::FrameKind;
+    use topctl_proto::settings::SETTINGS_FRAMES;
+    use topctl_proto::synthetic;
+
+    type Words = [u32; SETTINGS_FRAMES];
+
+    /// Snapshot word for each command the fake DAC applies writes to.
+    fn word_index(cmd: u16) -> Option<usize> {
+        Some(match cmd {
+            id::VOLUME => 9,
+            id::MUTE => 10,
+            id::LINE_MODE => 25,
+            id::DAC_VOLTAGE => 29,
+            _ => return None,
+        })
+    }
+
+    fn raw_db(db: f64) -> u32 {
+        u32::from(Volume::from_db(db).unwrap().raw())
+    }
+
+    /// A session on an in-memory E50 II (V1.69 behavior): answers the
+    /// handshake and 0x710C, applies and echoes writes, and unmutes on any
+    /// volume write as the real DAC does. `edit` sets up the snapshot.
+    fn fake_dac(edit: impl FnOnce(&mut Words)) -> (Mock, Session) {
+        let mut words = synthetic::settings_words();
+        words[9] = raw_db(-30.0);
+        words[10] = 0;
+        edit(&mut words);
+        let words = Mutex::new(words);
+        let mock = Mock::new();
+        mock.set_responder(Box::new(move |f| {
+            let mut out = vec![[0u8; 16]; 2];
+            match (f.kind, f.cmd) {
+                (FrameKind::ReadNack, HANDSHAKE_READ) => {
+                    out.push(synthetic::message(FrameKind::ReadNack, HANDSHAKE_READ, &[0xc0])[0]);
+                }
+                (FrameKind::ReadNack, id::GET_SETTINGS) => {
+                    out.extend(synthetic::settings_frames(&words.lock().unwrap()));
+                }
+                (FrameKind::WriteNack, cmd) => {
+                    let mut w = words.lock().unwrap();
+                    if let Some(i) = word_index(cmd) {
+                        w[i] = f.data;
+                    }
+                    if cmd == id::VOLUME {
+                        w[10] = 0;
+                    }
+                    out.push(synthetic::push(cmd, f.data));
+                }
+                _ => {}
+            }
+            out
+        }));
+        let (r, w) = mock.split();
+        let config = SessionConfig {
+            heartbeat_interval: Duration::from_millis(50),
+            handshake_gap: Duration::from_millis(1),
+            settle: Duration::from_millis(1),
+            handshake_timeout: Duration::from_millis(500),
+            ..SessionConfig::default()
+        };
+        let session = Session::open(Box::new(r), Box::new(w), config).unwrap();
+        (mock, session)
+    }
+
+    /// Setting writes the fake DAC received, in order, as (command, value).
+    fn setting_writes(mock: &Mock) -> Vec<(u16, u32)> {
+        mock.written()
+            .iter()
+            .filter(|f| f.kind == FrameKind::WriteNack && word_index(f.cmd).is_some())
+            .map(|f| (f.cmd, f.data))
+            .collect()
+    }
+
+    /// A device thread state without a thread, for calling its methods.
+    fn dev() -> Dev {
+        let (tx, rx) = channel();
+        Dev {
+            rx,
+            tx,
+            state: DacState {
+                link: Link::Connected,
+                limits: Some(saved()),
+                ..DacState::default()
+            },
+            step: 1,
+            on_state: Box::new(|_| {}),
+            pending: VecDeque::new(),
+        }
+    }
+
+    fn dac_word() -> u32 {
+        DecodeMode::Dac.raw() as u32
+    }
+
+    #[test]
+    fn set_loud_mutes_first_then_switches_and_says_so() {
+        let high = OutputLevel::High.raw();
+        for (setting, value, cmd) in [
+            (Setting::DecodeMode, DecodeMode::Dac.raw(), id::LINE_MODE),
+            (Setting::OutputLevel, high, id::DAC_VOLTAGE),
+        ] {
+            let (mock, s) = fake_dac(|_| {});
+            let cur = s.get_settings(TIMEOUT).unwrap();
+            let why = mute_first(setting, value, &cur).expect("a loud change while unmuted");
+            let mut d = dev();
+            d.set_loud(&s, &cur, setting, value, why).unwrap();
+            // The mute goes first and the switch second: with the mute
+            // dropped, or the switch made from the snapshot read before
+            // the mute, the guard refuses the switch and it never appears.
+            assert_eq!(
+                setting_writes(&mock),
+                [(id::MUTE, 1), (cmd, value as u32)],
+                "{setting:?}"
+            );
+            let now = s.get_settings(TIMEOUT).unwrap();
+            assert!(now.muted, "{setting:?}");
+            assert_eq!(setting.current(&now), value, "{setting:?}");
+            assert_eq!(
+                d.state.note,
+                format!("Muted first: {why}. Unmute when you're ready.")
+            );
+            assert!(!d.state.note_is_error);
+        }
+    }
+
+    #[test]
+    fn volume_in_dac_mode_writes_nothing_and_keeps_the_note() {
+        for intent in [Intent::Steps(4), Intent::Absolute(-20.0)] {
+            let (mock, s) = fake_dac(|w| {
+                w[10] = 1;
+                w[25] = dac_word();
+            });
+            let mut d = dev();
+            let banner =
+                "Muted first: DAC mode is a fixed, full-level output. Unmute when you're ready.";
+            d.state.set_note(banner, false);
+            d.volume(&s, intent).unwrap();
+            d.volume(&s, intent).unwrap();
+            assert_eq!(setting_writes(&mock), [], "{intent:?}");
+            assert_eq!(d.state.fixed_hint, 2, "{intent:?}");
+            assert_eq!(d.state.note, banner, "{intent:?}");
+            assert!(!d.state.note_is_error);
+            // An unread error stays up too.
+            d.state.set_note("Not changed: something", true);
+            d.volume(&s, intent).unwrap();
+            assert_eq!(d.state.note, "Not changed: something");
+            assert!(d.state.note_is_error);
+            assert_eq!(d.state.settings.unwrap().decode_mode, DecodeMode::Dac);
+        }
+        // The same request in preamp mode does write, so the empty list
+        // above means the early return held the write back.
+        let (mock, s) = fake_dac(|_| {});
+        let mut d = dev();
+        d.volume(&s, Intent::Steps(4)).unwrap();
+        assert_eq!(setting_writes(&mock).len(), 1);
+        assert_eq!(d.state.fixed_hint, 0);
+    }
+
+    #[test]
+    fn lower_by_in_dac_mode_answers_without_writing() {
+        for (muted, answer) in [(false, Lowered::Fixed), (true, Lowered::Muted)] {
+            let (mock, s) = fake_dac(|w| {
+                w[10] = u32::from(muted);
+                w[25] = dac_word();
+            });
+            assert_eq!(lower_by(&s, 6.0).unwrap(), answer, "muted {muted}");
+            assert_eq!(setting_writes(&mock), [], "muted {muted}");
+        }
+        // Preamp mode lowers (and keeps mute), so the fake does see writes.
+        let (mock, s) = fake_dac(|w| w[10] = 1);
+        assert_eq!(lower_by(&s, 6.0).unwrap(), Lowered::Done);
+        assert_eq!(
+            setting_writes(&mock),
+            [(id::VOLUME, raw_db(-36.0)), (id::MUTE, 1)]
+        );
+    }
 
     #[test]
     fn dac_mode_answers_the_hold_without_lowering() {
