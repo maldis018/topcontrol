@@ -2,7 +2,7 @@
 
 All notable changes to Top Control. Versions follow [Semantic Versioning](https://semver.org); until 1.0, a minor version may break the CLI's JSON output or the app's settings file.
 
-## v0.6.0 (not yet released)
+## v0.6.0 (2026-12-13)
 
 The Android app, the volume jump limit as a setting, the desktop accent color and a fixed app icon.
 
