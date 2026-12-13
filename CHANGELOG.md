@@ -2,6 +2,15 @@
 
 All notable changes to Top Control. Versions follow [Semantic Versioning](https://semver.org); until 1.0, a minor version may break the CLI's JSON output or the app's settings file.
 
+## v0.7.0 (not yet released)
+
+### CLI (`topctl`)
+
+- `firmware check` and `firmware list`: compare the DAC's firmware with Topping's published releases, with release notes. Read-only; requests carry only the model code and version.
+- `firmware update`: downloads a release (or takes `--file`), verifies its size, MD5 and image layout, checks the DAC is in UAC2 mode and is the same unit over HID and USB, asks for a typed confirmation, and flashes it over USB DFU with Topping's own sequence. It refuses while the Top Control app or another USB program is using the DAC, or when the kernel log shows the DAC is stuck, and explains recovery for each way a flash can fail. Linux; macOS untested; Windows refuses (TOPPING's driver owns the DFU interface). `--dry-run` sends nothing. The summary warns when Topping marks a release as resetting the DAC's settings. There is no firmware backup. See docs/firmware.md.
+- Knows the official images up to V1.73 (2026-12-10) by MD5, for `--file` when Topping's catalog can't be reached.
+- Only the new `topctl-firmware` crate can send USB control requests; the HID path and its deny list are unchanged. Building without the default `firmware` feature leaves it out.
+
 ## v0.6.0 (not yet released)
 
 The Android app, the volume jump limit as a setting, the desktop accent color and a fixed app icon.

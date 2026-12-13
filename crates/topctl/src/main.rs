@@ -1,6 +1,8 @@
 //! topctl: the command-line half of Top Control, an unofficial controller
 //! for the TOPPING E50 II DAC.
 
+#[cfg(feature = "firmware")]
+mod firmware;
 mod output;
 mod write;
 
@@ -116,6 +118,12 @@ enum Command {
     AutoOff { minutes: Option<i32> },
     /// Show or change screen dim timeout in seconds (0 never, 5, 10, 30, 60)
     Dim { seconds: Option<i32> },
+    /// Check for firmware updates and install them over USB DFU
+    #[cfg(feature = "firmware")]
+    Firmware {
+        #[command(subcommand)]
+        command: firmware::FirmwareCommand,
+    },
     /// Print a shell completion script (bash, zsh, fish, elvish, powershell)
     Completions {
         #[arg(value_enum)]
@@ -353,6 +361,8 @@ fn run(cli: &Cli) -> Result<()> {
             Setting::DimScreenTimeout,
             write::optional(*seconds),
         ),
+        #[cfg(feature = "firmware")]
+        Command::Firmware { command } => firmware::run(cli, timeout, command),
         Command::Raw { command } => match command {
             RawCommand::Read { cmd, listen } => {
                 let (_, s, _) = connect(cli, false)?;

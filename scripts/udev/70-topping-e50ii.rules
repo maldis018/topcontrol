@@ -1,0 +1,13 @@
+# TOPPING E50 II (USB 152a:8750). Runtime and DFU mode both enumerate with
+# this VID/PID. Gives the logged-in user access to the USB device node, which
+# `firmware update` needs (as do dfu-util and WebUSB). The hidraw nodes used
+# by every other command are usually accessible already; the second rule
+# covers distributions where they are not.
+#
+# Install (not done by scripts/install.sh):
+#   sudo install -m 0644 scripts/udev/70-topping-e50ii.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload && sudo udevadm trigger
+# then unplug and replug the DAC. The file name must sort before
+# 73-seat-late.rules for TAG+="uaccess" to take effect.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="152a", ATTR{idProduct}=="8750", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="152a", ATTRS{idProduct}=="8750", TAG+="uaccess"

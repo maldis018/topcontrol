@@ -9,6 +9,9 @@
 //! device. On Linux hidapi reads the kernel's cached copy from sysfs, on
 //! macOS an IOKit property, and on Windows it rebuilds one from the
 //! preparsed data the HID driver already holds.
+//!
+//! USB access (DFU and other control requests) lives only in
+//! `topctl-firmware`, so this crate must not mention it either.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,6 +23,12 @@ const FORBIDDEN: &[&str] = &[
     "get_input_report",
     "wrap_sys_device",
     "ioctl",
+    "control_out",
+    "control_in",
+    "nusb",
+    "rusb",
+    "libusb",
+    "topctl_firmware",
 ];
 
 /// Scan every `.rs` file under `dir`, recording hits and each file scanned.
@@ -39,6 +48,23 @@ fn scan(dir: &Path, hits: &mut Vec<String>, scanned: &mut Vec<PathBuf>) {
             }
             scanned.push(path);
         }
+    }
+}
+
+#[test]
+fn no_usb_dependencies() {
+    let raw = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    // Comments may mention them (to say why they are not used).
+    let manifest: String = raw
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for dep in ["nusb", "rusb", "libusb", "topctl-firmware"] {
+        assert!(
+            !manifest.contains(dep),
+            "topctl-device must not depend on {dep}"
+        );
     }
 }
 

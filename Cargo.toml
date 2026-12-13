@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/topctl-proto",
     "crates/topctl-device",
+    "crates/topctl-firmware",
     "crates/topctl",
     "crates/topcontrol",
     "crates/topctl-android",
@@ -18,6 +19,7 @@ publish = false
 [workspace.dependencies]
 topctl-proto = { path = "crates/topctl-proto" }
 topctl-device = { path = "crates/topctl-device" }
+topctl-firmware = { path = "crates/topctl-firmware" }
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
 clap_complete = "4.6"

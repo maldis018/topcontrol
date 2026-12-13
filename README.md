@@ -44,7 +44,7 @@ scripts/install.sh
 
 Builds a release binary and installs it to `~/.local/bin/topctl`, with bash completion in `~/.local/share/bash-completion/completions/` and the man page in `~/.local/share/man/man1/`. Re-run it to upgrade. `topctl completions <shell>` and `topctl man` print them for other shells or locations.
 
-The hidraw node must be readable and writable by you. On many distributions it already is for the logged-in user; otherwise add a udev rule with `TAG+="uaccess"` for `152a:8750`. No C library, libudev or libusb is needed.
+The hidraw node must be readable and writable by you. On many distributions it already is for the logged-in user; otherwise add a udev rule with `TAG+="uaccess"` for `152a:8750`. `topctl firmware update` also needs the USB device node; [`scripts/udev/70-topping-e50ii.rules`](scripts/udev/70-topping-e50ii.rules) covers both. No C library, libudev or libusb is needed.
 
 ### Desktop app on Linux
 
@@ -134,6 +134,8 @@ topctl get volume.db         # one field, dotted path into the JSON
 topctl watch [--poll 2]      # live changes; --poll also re-reads settings
 topctl raw read 710c         # one allow-listed read, print replies
 topctl raw listen 5          # every frame for 5 s (--passive sends nothing)
+topctl firmware check        # read-only: compare with Topping's latest release
+topctl firmware update       # download, verify and flash (docs/firmware.md)
 ```
 
 Global flags: `--device PATH` (a `node` from `topctl list`: `/dev/hidrawN` on Linux, a hidapi path on Windows and macOS), `--serial`, `--json`, `-v` / `-vv` (every TX/RX frame in hex), `--timeout SECS`.
@@ -169,7 +171,7 @@ Each write is validated against a fresh settings read (ranges and the device's o
 
 - Commands that could reset the device, change USB mode, clear pairing, save scenes or disable the front panel are on a deny list. There is no way to send them, and no override.
 - `raw` subcommands only read.
-- Neither tool sends DFU or USB control requests. Firmware updates are out of scope for this release.
+- USB control requests (DFU) are only possible in `topctl firmware update`, after checks and a typed confirmation; nothing else can reach USB, and the deny list does not change for it. The desktop and Android apps never send them. Builds of `topctl` without the default `firmware` feature cannot send them at all. See [docs/firmware.md](docs/firmware.md).
 - A volume increase of more than 6 dB in one step is refused, even when muted, because any volume write unmutes the DAC (the app caps the step instead). In the desktop and Android apps the number is a setting (1 to 30 dB: Settings, Volume safety on the desktop; Volume limits on Android), and the limit can be turned off after a confirmation; the ceiling still applies either way. The CLI always uses 6 dB. Switching to DAC mode (fixed full-level output) or the high output level needs the DAC muted. The CLI refuses either switch while unmuted unless `--allow-jump` is given, which also lifts its 6 dB limit. The desktop app mutes the DAC first, then switches, and says so in a banner. The Android app has no controls for these two settings. The apps never bypass these rules: the only one a user can relax is the jump limit, in settings. Volume writes are refused in DAC mode.
 
 ## Workspace
@@ -177,6 +179,7 @@ Each write is validated against a fresh settings read (ranges and the device's o
 | crate | purpose |
 |---|---|
 | `crates/topctl-proto` | Pure protocol code, no I/O: frames, CRC, command IDs and the deny list, settings parser, unit conversions. |
+| `crates/topctl-firmware` | Firmware updates: Topping's release catalog, image checks, and the USB DFU flow (nusb), with a simulated DAC for tests. The only crate that can send USB control requests. |
 | `crates/topctl-device` | Discovery and the transport (hidapi on every platform except Android, where the front end supplies the USB I/O through a callback transport; with an exact report-descriptor check on the hidapi path), a replay transport for tests, the session (handshake, heartbeat, events) and the shared write guards. |
 | `crates/topctl` | The CLI. |
 | `crates/topcontrol` | The desktop app (Slint; a tray on every platform, plus volume keys and audio integration on Linux). |

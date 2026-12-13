@@ -1,0 +1,31 @@
+[package]
+name = "topctl-firmware"
+description = "Firmware update check, image validation and USB DFU flashing for the TOPPING E50 II"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Talk to Topping's public firmware API and download images (HTTPS).
+online = ["dep:ureq", "dep:serde_json"]
+# Real USB access for DFU through nusb (pure Rust, no libusb).
+usb = ["dep:nusb"]
+# Export the simulated DFU device for other crates' tests.
+mock = []
+
+[dependencies]
+md-5 = "0.10"
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+serde_json = { workspace = true, optional = true }
+ureq = { version = "3", optional = true }
+nusb = { version = "0.2", optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
