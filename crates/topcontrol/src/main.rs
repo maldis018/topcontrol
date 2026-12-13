@@ -888,9 +888,11 @@ fn main() -> Result<()> {
             app().publish();
         }) {
             Ok(h) => {
-                // A change reported before the handle was set went nowhere.
+                // Set the handle first, then send the current state: a change
+                // reported before the handle was set went nowhere, and one
+                // reported after it is sent by `on_dac` itself.
+                let _ = app_.ctl.set(h.clone());
                 h.dac_fixed(app_.snap.lock().expect("snap").dac_fixed());
-                let _ = app_.ctl.set(h);
             }
             Err(e) => warn!("audio controller: {e:#}"),
         }
