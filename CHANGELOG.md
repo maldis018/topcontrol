@@ -2,7 +2,9 @@
 
 All notable changes to Top Control. Versions follow [Semantic Versioning](https://semver.org); until 1.0, a minor version may break the CLI's JSON output or the app's settings file.
 
-## Unreleased
+## v0.6.0 (not yet released)
+
+The Android app, the volume jump limit as a setting, the desktop accent color and a fixed app icon.
 
 ### Android app (Top Control for Android)
 
@@ -10,6 +12,7 @@ All notable changes to Top Control. Versions follow [Semantic Versioning](https:
 - Status, volume (slider, steps, and a saved floor and ceiling the app never goes past), mute, standby, input, output and PEQ preset. Every write goes through the same guards as the desktop (`topctl-device` through UniFFI); the app does the USB I/O and never touches the DFU or media-key interfaces.
 - Volume keys step the DAC by 0.5 dB while media plays through the E50 II, in the foreground, in the background and with the screen off (a `connectedDevice` foreground service with a media session). They follow the media route: with media on Bluetooth or elsewhere, they move that volume as usual.
 - Media volume is held at its maximum on the E50 II, after first lowering the DAC by the same amount so nothing gets louder.
+- The 6 dB volume jump limit is a setting on the Volume limits screen, as on the desktop: 1 to 30 dB, or off after a confirmation dialog; on at 6 dB by default.
 - An About screen with help, the known gaps and the open-source licenses of everything the app ships.
 - The release APK is shrunk and optimized with R8 (about 3.7 MB instead of 25.7 MB), with keep rules for what JNA and the UniFFI bindings reach from native code, checked in CI against the APK's dex (`android/scripts/check-r8-jna.py`). It has no ART baseline profile: that was the one part of the APK F-Droid's build server didn't reproduce, and R8 makes up for the slower first start.
 - Release APK (`topcontrol-android-aarch64.apk`) built on every tag with Rust in release mode, signed with the release key (v2 and v3) plus an APK Signature Scheme v3.2 hybrid signature (RSA and ML-DSA-87) for Android 17 and later, checked against the pinned key fingerprints in CI, and attached to the release with a `.sha256` and both minisign signatures. Its versionName is the workspace version and its versionCode (X*10000 + Y*100 + Z) rises with every release; a tag build fails if the APK doesn't match the tag. See docs/android-release.md.
@@ -20,6 +23,12 @@ Known limitations: while the music app is on screen the volume keys change media
 ### Desktop app
 
 - The 6 dB volume jump limit is now a setting (Settings, Volume safety): any number from 1 to 30 dB, or off after a confirmation (the system alert on macOS and Windows). On at 6 dB by default and for existing settings files; the ceiling still applies when it's off. The CLI keeps its fixed 6 dB limit.
+- The app follows the desktop's accent color, live, on Linux (XDG portal), macOS and Windows, for the level, the slider handle, the floor-to-ceiling band and the ceiling marker. With no accent reported the colors stay as before. The volume-outside-the-markers warning turns red instead of amber when the accent is close to amber, and gains shape cues (an outlined square handle, a thicker ruler line and a warning sign on the dB reading). See docs/accent-color.md.
+- The settings window shows the commit the app was built from, as "Top Control v0.6.0 (<7-character sha>)". `--version` still prints the bare version.
+
+### Changed
+
+- Sample-rate code 16 (49.152 MHz, 1024 x 48 kHz) now reads "DSD1024 (48 kHz)" instead of "DSD2048", in the CLI's status lines and JSON `sample_rate` value and in both apps. Allowed before 1.0 under the policy above.
 
 ### Fixed
 
