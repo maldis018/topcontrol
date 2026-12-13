@@ -20,6 +20,8 @@ Top Control is built for TOPPING DACs that use this HID control protocol, but so
 
 Details, including how each platform handles report IDs and the report-descriptor check, are in [docs/platforms.md](docs/platforms.md).
 
+There is also an Android app (sideloaded, arm64), tested on a OnePlus 15 with Android 17; see [Android app](#android-app) below.
+
 ## Install
 
 Release binaries for each tag are on the [Releases page](https://github.com/maldis018/topcontrol/releases), each with a `.sha256` file and two signatures from two release keys: `.minisig` (Ed25519) and `.minisig2` (SLH-DSA-SHA2-128s, post-quantum). The app's updater requires both. To check a download by hand with [minisign](https://jedisct1.github.io/minisign/):
@@ -32,7 +34,7 @@ minisign -Vm topcontrol-linux-x86_64 -P RWS1Abi2s/SlXxj/a6ACmFacLTtn4cqWzujgVgZy
 minisign -Vm topcontrol-linux-x86_64 -x topcontrol-linux-x86_64.minisig2 -P U0zL90VIpx0AuG1yicHeXKhC8N0vsUBhj10A5i9r/mYpp1bKsnlHsVZ9
 ```
 
-Each signature's trusted comment names the tag and the file, for example `v0.5.0 topcontrol-linux-x86_64`. `SHA256SUMS` is signed the same way. The desktop app's assets are `topcontrol-linux-x86_64`, `topcontrol-macos-aarch64.app.zip` (a zip of `Top Control.app`) and `topcontrol-windows-x86_64.exe`; its updater installs the one for its platform. To build from source you need a Rust toolchain, 1.100 or newer, from [rustup](https://rustup.rs).
+Each signature's trusted comment names the tag and the file, for example `v0.5.0 topcontrol-linux-x86_64`. `SHA256SUMS` is signed the same way. The desktop app's assets are `topcontrol-linux-x86_64`, `topcontrol-macos-aarch64.app.zip` (a zip of `Top Control.app`) and `topcontrol-windows-x86_64.exe`; its updater installs the one for its platform. The Android app is `topcontrol-android-aarch64.apk`. To build from source you need a Rust toolchain, 1.100 or newer, from [rustup](https://rustup.rs).
 
 ### CLI on Linux
 
@@ -91,6 +93,26 @@ Or download `topcontrol-macos-aarch64.app.zip` from the Releases page, unzip it 
 
 Download `topcontrol-windows-x86_64.exe` from the Releases page and put it in a folder you can write to, such as `%LOCALAPPDATA%\Programs\Top Control`, so it can update itself; in a folder you can't write to (such as `Program Files`) it only says an update is available. It is not code-signed, so SmartScreen warns on first start. It lives in the notification area: left click shows or hides the window, right click opens the menu (with Quit), and closing the window hides it there. On its first run it adds itself to your login items (the `Top Control` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; Settings, "Start at login (in the tray)") and then starts in the tray. Starting it again while it runs shows the running copy's window. There are no volume keys on Windows. It opens no console window; its log is `%LOCALAPPDATA%\topcontrol\topcontrol.log` (the run before is `topcontrol.old.log`). An update renames the running `.exe` to `<name>.old`, puts the new one in its place, starts it and quits; the new copy deletes the `.old` file. Tested on an E50 II on Windows 10.0.26300 (2026-12-07).
 
+### Android app
+
+An app for the E50 II on Android 10 or later (arm64), tested on a OnePlus 15 with Android 17. It shows the DAC's status and controls volume (with your floor and ceiling), mute, standby, input, output and PEQ preset over USB, and while media plays through the E50 II the phone's volume keys step the DAC by 0.5 dB, also in the background and with the screen off. The About screen lists the open-source licenses of everything the app ships.
+
+It isn't on Google Play. An F-Droid release is planned; the build recipe and store listing are in [android/fdroid](android/fdroid) and [fastlane](fastlane/metadata/android/en-US). F-Droid is to ship the same APK as the GitHub release, signed with the same key (it builds the tag itself and publishes ours only if the two match byte for byte), so an F-Droid install and a GitHub install update each other. To install it from GitHub:
+
+1. Download `topcontrol-android-aarch64.apk` from the [Releases page](https://github.com/maldis018/topcontrol/releases). To check it, verify its minisign signatures like any other asset (see Install above), for example `minisign -Vm topcontrol-android-aarch64.apk -P RWS1Abi2s/SlXxj/a6ACmFacLTtn4cqWzujgVgZyvtX5Za+VaHReRQnq`.
+2. Open it on the phone and allow your browser or file manager to install unknown apps when Android asks.
+3. Plug in the E50 II and allow Top Control to access it.
+
+The APK is signed with the project's release key, plus a post-quantum APK Signature Scheme v3.2 hybrid signature that Android 17 and later check; the keys' fingerprints are in [docs/android-release.md](docs/android-release.md) (`apksigner verify --print-certs` shows the release key's). Each release raises the app's versionCode, so a newer release installs over an older one. The first release-signed APK won't install over a debug build you built yourself or got from CI, since those are signed with a different key: uninstall the debug build once first (that resets the app's saved volume limits).
+
+Known gaps (also in the app's help, Volume keys on the About screen):
+
+- While the music app is on screen, the volume keys change Android's media volume, not the DAC (an Android 15 rule).
+- OEM Quick Settings volume sliders move media volume, not the DAC.
+- Some phones (OxygenOS on the OnePlus 15) only let an app change media volume while it's on screen and focused, so holding media volume at its maximum after a plug-in in the background waits until the app is opened.
+- To get the volume keys in the background, the app's media session reports PLAYING although it plays nothing. That is a workaround and could break in a future Android release.
+- The first key press after 30 s idle is slower, because the app reconnects to the DAC first.
+
 ## The desktop app
 
 - **Main window:** volume with a full-range ruler whose two markers set a ceiling (a hard limit for every change the app makes) and a floor, mute, standby, input, output, PEQ preset, PCM and DSD filter, balance, polarity, display brightness, and app-side scenes.
@@ -148,7 +170,7 @@ Each write is validated against a fresh settings read (ranges and the device's o
 - Commands that could reset the device, change USB mode, clear pairing, save scenes or disable the front panel are on a deny list. There is no way to send them, and no override.
 - `raw` subcommands only read.
 - Neither tool sends DFU or USB control requests. Firmware updates are out of scope for this release.
-- A volume increase of more than 6 dB in one step is refused, even when muted, because any volume write unmutes the DAC (the app caps the step instead). Switching to DAC mode (fixed full-level output) or the high output level is refused unless the DAC is muted. The CLI's `--allow-jump` overrides these three rules; the app never does. Volume writes are refused in DAC mode.
+- A volume increase of more than 6 dB in one step is refused, even when muted, because any volume write unmutes the DAC (the app caps the step instead). In the desktop and Android apps the number is a setting (1 to 30 dB: Settings, Volume safety on the desktop; Volume limits on Android), and the limit can be turned off after a confirmation; the ceiling still applies either way. The CLI always uses 6 dB. Switching to DAC mode (fixed full-level output) or the high output level needs the DAC muted. The CLI refuses either switch while unmuted unless `--allow-jump` is given, which also lifts its 6 dB limit. The desktop app mutes the DAC first, then switches, and says so in a banner. The Android app has no controls for these two settings. The apps never bypass these rules: the only one a user can relax is the jump limit, in settings. Volume writes are refused in DAC mode.
 
 ## Workspace
 
@@ -174,7 +196,9 @@ Hardware tests are ignored by default. `TOPCTL_HW=1 cargo test -p topctl-device 
 
 Linux builds hidapi with its pure-Rust backend (`linux-native-basic-udev`), so the build needs no C compiler for the HID code and no libudev or libusb. The Linux hardware tests run the same hidapi code as Windows and macOS above the OS layer, but not their report-ID handling; see [docs/platforms.md](docs/platforms.md).
 
-CI (`.github/workflows/ci.yml`) runs fmt, build, tests and clippy with `-D warnings` on Linux, Windows and macOS for every push and pull request (docs-only changes skip it), for the whole workspace including the desktop app. On Linux it also fails if the build pulls in libudev, libusb or a C hidapi. A `v*` tag runs `.github/workflows/release.yml`, which builds the release binaries, writes SHA-256 files, signs everything with both release keys and attaches it all to a draft release.
+CI (`.github/workflows/ci.yml`) runs fmt, build, tests and clippy with `-D warnings` on Linux, Windows and macOS for every push and pull request (docs-only changes skip it), for the whole workspace including the desktop app. On Linux it also fails if the build pulls in libudev, libusb or a C hidapi. A `v*` tag runs `.github/workflows/release.yml`, which builds the release binaries and the signed Android APK, writes SHA-256 files, signs everything with both release keys and attaches it all to a draft release.
+
+The Android app is in `android/` (Gradle; it builds `crates/topctl-android` with cargo-ndk). `./gradlew assembleDebug` there needs the Android SDK and NDK versions named in `android/app/build.gradle.kts`, rustup with the `aarch64-linux-android` target, and cargo-ndk. Release signing is described in [docs/android-release.md](docs/android-release.md).
 
 ## Credits
 

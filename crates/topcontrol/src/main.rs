@@ -20,6 +20,8 @@ pub const APP_NAME: &str = "Top Control";
 /// Desktop entry and icon name (reverse-DNS, `dev.aldis` namespace).
 pub const APP_ID: &str = "dev.aldis.topcontrol";
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod alert;
 mod autostart;
 mod config;
 mod devbuild;
@@ -30,6 +32,8 @@ mod scenes;
 mod ui;
 mod update;
 
+#[cfg(any(windows, target_os = "macos"))]
+mod accent;
 #[cfg(target_os = "linux")]
 mod audio;
 #[cfg(target_os = "linux")]
@@ -59,14 +63,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::{Result, anyhow};
 use slint::ComponentHandle;
 use topctl_proto::command::{AUTO_POWER_TIMEOUTS, DIM_SCREEN_TIMEOUTS};
-use topctl_proto::types::Balance;
+use topctl_proto::types::{Balance, DecodeMode};
 use topctl_proto::{Setting, Settings};
 use tracing::{info, warn};
 
 use config::{Config, Prefs};
-use device::{Cmd, DacState, Link};
+use device::{Cmd, DacState, LimitsChange, Link};
 use scenes::{Field, Scene};
-use topctl_device::volume::Limits;
 
 slint::include_modules!();
 
@@ -81,6 +84,8 @@ pub struct AudioState {
     pub hold: String,
     /// Shown in the main window: something the user should know about.
     pub warning: String,
+    /// Shown in the main window too, but not as an error.
+    pub notice: String,
 }
 
 /// Everything the windows and the tray show.
@@ -98,6 +103,22 @@ pub struct Snap {
 impl Snap {
     pub fn powered(&self) -> bool {
         self.dac.settings.as_ref().is_none_or(|s| s.powered)
+    }
+
+    /// The DAC is connected and in DAC mode, so its level is fixed.
+    pub fn dac_fixed(&self) -> bool {
+        self.dac.connected()
+            && self
+                .dac
+                .settings
+                .as_ref()
+                .is_some_and(|s| s.decode_mode == DecodeMode::Dac)
+    }
+
+    /// What the OS-volume hold depends on: connected, DAC mode, muted.
+    fn hold_inputs(&self) -> (bool, bool, bool) {
+        let muted = self.dac.settings.as_ref().is_some_and(|s| s.muted);
+        (self.dac.connected(), self.dac_fixed(), muted)
     }
 
     pub fn status(&self) -> String {
@@ -131,9 +152,13 @@ impl Snap {
             return "Standby".into();
         }
         let mute = if s.muted { ", muted" } else { "" };
+        let level = if s.decode_mode == DecodeMode::Dac {
+            "DAC mode (fixed level)".to_owned()
+        } else {
+            s.volume.to_string()
+        };
         format!(
-            "{}{mute}\n{} · {}",
-            s.volume,
+            "{level}{mute}\n{} · {}",
             input_label(s),
             s.sample_rate.label()
         )
@@ -250,7 +275,22 @@ impl App {
         if save {
             self.save();
         }
-        self.snap.lock().expect("snap").dac = st.clone();
+        let (was, now) = {
+            let mut s = self.snap.lock().expect("snap");
+            let was = s.hold_inputs();
+            s.dac = st.clone();
+            (was, s.hold_inputs())
+        };
+        // The OS-volume hold depends on these but sees no PulseAudio event
+        // when they change (after connecting, muting, switching mode).
+        #[cfg(target_os = "linux")]
+        if was != now
+            && let Some(c) = self.ctl.get()
+        {
+            c.dac_fixed(now.1);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (was, now);
         self.publish();
     }
 }
@@ -288,14 +328,185 @@ fn has_tray() -> bool {
 /// Set when an update is in place; `main` re-executes after shutdown.
 static RESTART: AtomicBool = AtomicBool::new(false);
 
-/// Remember the main window's logical size (saved on exit).
+/// The tallest a window opens, even on a tall screen: a 1080p screen at
+/// 100% less a panel and a title bar.
+const MAX_FIT_HEIGHT: f32 = 1000.0;
+
+/// The shortest a fitted window gets, however short the screen.
+const MIN_FIT_HEIGHT: f32 = 320.0;
+
+/// What a fitted window leaves of the screen's logical height for the
+/// desktop around it: a panel, dock or taskbar (Windows 11's taskbar is 48
+/// px, a KDE panel 44, the GNOME top bar 32, the macOS menu bar 24 to 37)
+/// plus the window's own title bar (about 30 to 40 px), which the
+/// requested size leaves out.
+const SCREEN_MARGIN: f32 = 80.0;
+
+/// The cap when the window's monitor isn't known (not a winit window, or
+/// no monitor reported yet): the shortest common screen, a 1080p screen at
+/// 150% (720 logical px), less `SCREEN_MARGIN`. That also fits a 1366 x
+/// 768 laptop, so the window scrolls rather than running off the screen.
+const UNKNOWN_SCREEN_FIT_HEIGHT: f32 = 640.0;
+
+/// How the main window gets its size. Only the UI thread uses it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MainFit {
+    /// The user sized it: that size is saved and restored.
+    User,
+    /// To be fitted to its content after its first frame.
+    Pending,
+    /// Fitted to its content at this logical width and height, and fitted
+    /// again when the content's height changes (a note appears or goes).
+    /// Not saved, so the next launch fits it too.
+    Fitted(f32, f32),
+}
+
+thread_local! {
+    static MAIN_FIT: std::cell::Cell<MainFit> = const { std::cell::Cell::new(MainFit::User) };
+}
+
+fn near(size: slint::LogicalSize, width: f32, height: f32) -> bool {
+    (size.width - width).abs() <= 1.0 && (size.height - height).abs() <= 1.0
+}
+
+/// The logical height of the monitor the window is on, if winit knows it.
+fn screen_height(win: &slint::Window) -> Option<f32> {
+    use slint::winit_030::WinitWindowAccessor;
+    win.with_winit_window(|w| {
+        let monitor = w.current_monitor()?;
+        Some((f64::from(monitor.size().height) / monitor.scale_factor()) as f32)
+    })
+    .flatten()
+}
+
+/// The tallest a window can be fitted on a screen of this logical height:
+/// the screen less `SCREEN_MARGIN`, at most `MAX_FIT_HEIGHT`.
+fn fit_cap(screen_height: Option<f32>) -> f32 {
+    match screen_height {
+        Some(h) if h.is_finite() && h > 0.0 => {
+            (h - SCREEN_MARGIN).clamp(MIN_FIT_HEIGHT, MAX_FIT_HEIGHT)
+        }
+        _ => UNKNOWN_SCREEN_FIT_HEIGHT,
+    }
+}
+
+/// The height to give a window whose content is `fit_height` tall, on a
+/// screen of `screen_height` logical px.
+fn fitted_height(fit_height: f32, screen_height: Option<f32>) -> f32 {
+    fit_height
+        .ceil()
+        .clamp(MIN_FIT_HEIGHT, fit_cap(screen_height))
+}
+
+fn fitted_height_for(win: &slint::Window, fit_height: f32) -> f32 {
+    let screen = screen_height(win);
+    if screen.is_none() {
+        info!("window's monitor unknown: capping its height at {UNKNOWN_SCREEN_FIT_HEIGHT}");
+    }
+    fitted_height(fit_height, screen)
+}
+
+/// Sizes a window to show its content without scrolling, after its first
+/// frame, and tells `on_fit` the size. Not sooner: the height depends on
+/// the width (the main window stacks its columns when narrow, and text
+/// wraps), the window system reports the real width only once the window
+/// is up, and Slint switches between the wide and narrow layouts only when
+/// it draws. Returns false, leaving the size alone, if the renderer can't
+/// report frames.
+fn fit_after_first_frame<C: ComponentHandle + 'static>(
+    c: &C,
+    fit_height: fn(&C) -> f32,
+    on_fit: fn(f32, f32),
+) -> bool {
+    let weak = c.as_weak();
+    let done = std::cell::Cell::new(false);
+    let notifier = c.window().set_rendering_notifier(move |state, _| {
+        if done.get() || !matches!(state, slint::RenderingState::AfterRendering) {
+            return;
+        }
+        done.set(true);
+        // Resize outside the renderer's callback.
+        let weak = weak.clone();
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            let Some(c) = weak.upgrade() else { return };
+            let win = c.window();
+            let size = win.size().to_logical(win.scale_factor());
+            let height = fitted_height_for(win, fit_height(&c));
+            info!(
+                width = size.width,
+                from = size.height,
+                to = height,
+                "fitting the window to its content"
+            );
+            on_fit(size.width, height);
+            win.set_size(slint::LogicalSize::new(size.width, height));
+            // On Wayland the compositor's first configure can arrive after
+            // this and put the old size back: check once more.
+            let weak = weak.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+                let Some(c) = weak.upgrade() else { return };
+                let win = c.window();
+                let now = win.size().to_logical(win.scale_factor());
+                let height = fitted_height_for(win, fit_height(&c));
+                if !near(now, size.width, height) {
+                    info!(
+                        now = now.height,
+                        to = height,
+                        "window size didn't take: fitting again"
+                    );
+                    on_fit(size.width, height);
+                    win.set_size(slint::LogicalSize::new(size.width, height));
+                }
+            });
+        });
+    });
+    if let Err(e) = &notifier {
+        warn!("can't fit the window to its content: {e}");
+    }
+    notifier.is_ok()
+}
+
+/// Fits the main window to its content again after the content's height
+/// changed, if it's still at the size the app gave it.
+fn refit_main(m: &MainWindow) {
+    let MainFit::Fitted(width, height) = MAIN_FIT.get() else {
+        return;
+    };
+    let win = m.window();
+    // Resized by the user, or not settled yet: leave it to remember_size.
+    if !near(win.size().to_logical(win.scale_factor()), width, height) {
+        return;
+    }
+    let new = fitted_height_for(win, m.get_fit_height());
+    if (new - height).abs() > 1.0 {
+        MAIN_FIT.set(MainFit::Fitted(width, new));
+        win.set_size(slint::LogicalSize::new(width, new));
+    }
+}
+
+/// Remember the main window's logical size (saved on exit), once the user
+/// has sized it; a window the app fitted to its content isn't saved.
 pub fn remember_size(w: &MainWindow) {
     let win = w.window();
     let size = win.size().to_logical(win.scale_factor());
+    match MAIN_FIT.get() {
+        MainFit::Pending => return,
+        MainFit::Fitted(width, height) if near(size, width, height) => return,
+        MainFit::Fitted(..) => {
+            info!(
+                width = size.width,
+                height = size.height,
+                "window resized: keeping that size"
+            );
+            MAIN_FIT.set(MainFit::User);
+        }
+        MainFit::User => {}
+    }
     if size.width >= 100.0 && size.height >= 100.0 {
-        let mut c = app().config.lock().expect("config");
-        c.window.width = size.width;
-        c.window.height = size.height;
+        app().config.lock().expect("config").window = Some(config::Window {
+            width: size.width,
+            height: size.height,
+        });
     }
 }
 
@@ -330,14 +541,13 @@ fn wire(g: &Dac) {
     g.on_toggle_mute(|| app().send(Cmd::ToggleMute));
     g.on_toggle_power(|| app().send(Cmd::TogglePower));
     g.on_limits_changed(|floor, ceiling| {
-        let l = Limits {
+        app().send(Cmd::Limits(LimitsChange::Markers {
             floor_db: f64::from(floor),
             ceiling_db: f64::from(ceiling),
-        }
-        .normalized();
-        info!(?l, "volume limits changed");
-        app().send(Cmd::Limits(l));
+        }));
     });
+    g.on_jump_set(|db| app().send(Cmd::Limits(LimitsChange::JumpOn(f64::from(db)))));
+    g.on_ask_jump_off(ui::show_jump_off);
     g.on_set(|key, i| match ui_setting(&key, i) {
         Some((setting, value)) => app().send(Cmd::Set(setting, value)),
         None => warn!(%key, i, "unknown UI setting"),
@@ -397,6 +607,7 @@ fn wire(g: &Dac) {
                 volume_keys: g.get_keys_enabled(),
                 key_step: if g.get_key_step_index() == 1 { 2 } else { 1 },
                 hold_os_volume: g.get_hold_enabled(),
+                dac_mode_os_volume: g.get_dac_os_volume_enabled(),
                 autostart: g.get_autostart_enabled(),
                 auto_update: g.get_update_enabled(),
             };
@@ -654,15 +865,36 @@ fn main() -> Result<()> {
         tracing::warn!(error = %e, "could not set the xdg app id");
     }
     let settings = SettingsWindow::new()?;
-    settings.set_version(env!("CARGO_PKG_VERSION").into());
+    settings.set_version(display_version().into());
+    // The main window fits its content until the user resizes it (then
+    // that size is saved); the settings window always opens that way (its
+    // size isn't saved), when the DAC's status lines are known.
+    if config.window.is_none() {
+        MAIN_FIT.set(MainFit::Pending);
+        if !fit_after_first_frame(&main, MainWindow::get_fit_height, |w, h| {
+            MAIN_FIT.set(MainFit::Fitted(w, h));
+        }) {
+            MAIN_FIT.set(MainFit::User);
+        }
+        let weak = main.as_weak();
+        main.on_fit_changed(move || {
+            if let Some(m) = weak.upgrade() {
+                refit_main(&m);
+            }
+        });
+    }
+    fit_after_first_frame(&settings, SettingsWindow::get_fit_height, |_, _| {});
     let scene = SceneDialog::new()?;
+    let jump_off = JumpOffDialog::new()?;
     wire(&main.global::<Dac>());
     wire(&settings.global::<Dac>());
     wire(&scene.global::<Dac>());
-    main.window().set_size(slint::LogicalSize::new(
-        config.window.width.max(340.0),
-        config.window.height.max(320.0),
-    ));
+    if let Some(size) = &config.window {
+        main.window().set_size(slint::LogicalSize::new(
+            size.width.max(340.0),
+            size.height.max(320.0),
+        ));
+    }
     {
         // Save the window size half a second after it stops changing.
         let timer = std::rc::Rc::new(slint::Timer::default());
@@ -701,18 +933,47 @@ fn main() -> Result<()> {
         });
     }
     {
+        // Both ways of closing Settings save (or put back) a number typed
+        // in the jump-limit field but not yet committed.
         let weak = settings.as_weak();
         settings.on_close_requested(move || {
             if let Some(s) = weak.upgrade() {
+                s.invoke_commit_jump();
                 let _ = s.hide();
             }
         });
-        settings
-            .window()
-            .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+        let weak = settings.as_weak();
+        settings.window().on_close_requested(move || {
+            if let Some(s) = weak.upgrade() {
+                s.invoke_commit_jump();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
         scene
             .window()
             .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+        // Closing the jump-limit dialog is a Cancel: the limit stays on.
+        jump_off.window().on_close_requested(|| {
+            info!("jump limit: turning off cancelled");
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    {
+        let weak = jump_off.as_weak();
+        jump_off.on_confirm(move || {
+            if let Some(d) = weak.upgrade() {
+                let _ = d.hide();
+            }
+            info!("jump limit: turning off confirmed");
+            app().send(Cmd::Limits(LimitsChange::JumpOff));
+        });
+        let weak = jump_off.as_weak();
+        jump_off.on_cancel(move || {
+            if let Some(d) = weak.upgrade() {
+                let _ = d.hide();
+            }
+            info!("jump limit: turning off cancelled");
+        });
     }
     {
         let weak = scene.as_weak();
@@ -732,7 +993,10 @@ fn main() -> Result<()> {
         main: main.clone_strong(),
         settings,
         scene,
+        jump_off,
     });
+    #[cfg(any(windows, target_os = "macos"))]
+    accent::watch();
 
     let (dev, dev_thread) =
         device::spawn(config.limits, config.prefs.step(), |st| app().on_dac(st));
@@ -773,7 +1037,11 @@ fn main() -> Result<()> {
             app().publish();
         }) {
             Ok(h) => {
-                let _ = app_.ctl.set(h);
+                // Set the handle first, then send the current state: a change
+                // reported before the handle was set went nowhere, and one
+                // reported after it is sent by `on_dac` itself.
+                let _ = app_.ctl.set(h.clone());
+                h.dac_fixed(app_.snap.lock().expect("snap").dac_fixed());
             }
             Err(e) => warn!("audio controller: {e:#}"),
         }
@@ -878,6 +1146,17 @@ fn restart(exe: &Path, hidden: bool) {
     }
 }
 
+/// The version the settings window shows: `v0.6.0 (abc1234)`, the commit
+/// in its 7-character short form, or just `v0.6.0` when the build had no
+/// git checkout (see build.rs).
+fn display_version() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match env!("TOPCONTROL_GIT_SHA") {
+        "" => format!("v{version}"),
+        sha => format!("v{version} ({sha})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -894,5 +1173,26 @@ mod tests {
         assert!(!a.restarted);
         assert_eq!(instance_wait(&a), std::time::Duration::ZERO);
         assert!(parse_args_from(["--bogus".to_string()]).is_err());
+    }
+
+    #[test]
+    fn fitted_height_stays_on_the_screen() {
+        // Settings' content on Linux, on a 1366 x 768 laptop and a 1080p
+        // screen at 125% (864 logical px): the screen less the margin.
+        assert_eq!(fitted_height(948.3, Some(768.0)), 688.0);
+        assert_eq!(fitted_height(948.3, Some(864.0)), 784.0);
+        // Content that fits is left alone, rounded up.
+        assert_eq!(fitted_height(600.2, Some(864.0)), 601.0);
+        // A tall screen still stops at MAX_FIT_HEIGHT.
+        assert_eq!(fitted_height(1400.0, Some(2160.0)), MAX_FIT_HEIGHT);
+        // Unknown monitor: the conservative cap.
+        assert_eq!(fitted_height(948.3, None), UNKNOWN_SCREEN_FIT_HEIGHT);
+        assert_eq!(
+            fitted_height(948.3, Some(f32::NAN)),
+            UNKNOWN_SCREEN_FIT_HEIGHT
+        );
+        // A tiny screen and tiny content: never below the minimum.
+        assert_eq!(fitted_height(948.3, Some(300.0)), MIN_FIT_HEIGHT);
+        assert_eq!(fitted_height(100.0, Some(864.0)), MIN_FIT_HEIGHT);
     }
 }

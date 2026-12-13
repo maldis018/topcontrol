@@ -39,6 +39,9 @@ pub struct Prefs {
     /// Hold the E50 II's OS volume at 100%. Off by default: see
     /// docs/gui-design.md for the hearing-safety rule it follows.
     pub hold_os_volume: bool,
+    /// Part of the hold: in DAC mode (fixed level), give the volume keys
+    /// back to the desktop so they set the OS volume, and pause the hold.
+    pub dac_mode_os_volume: bool,
     /// Start in the tray at login (Linux: an XDG autostart entry).
     pub autostart: bool,
     /// Check GitHub Releases at startup and daily, and install newer
@@ -52,6 +55,7 @@ impl Default for Prefs {
             volume_keys: true,
             key_step: 1,
             hold_os_volume: false,
+            dac_mode_os_volume: false,
             autostart: true,
             auto_update: true,
         }
@@ -67,7 +71,10 @@ impl Prefs {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    pub window: Window,
+    /// `None` until the main window is first resized or closed, so a first
+    /// launch opens at the size that fits the content (app.slint).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<Window>,
     /// `None` until the first connection, which sets the ceiling to the
     /// level the DAC is at.
     pub limits: Option<Limits>,
@@ -156,6 +163,8 @@ mod tests {
             limits: Some(Limits {
                 floor_db: -60.0,
                 ceiling_db: -7.5,
+                jump_limit: false,
+                max_jump_db: 3.0,
             }),
             scenes: vec![Scene {
                 name: "Desk".into(),
@@ -180,9 +189,25 @@ mod tests {
         assert_eq!(empty.limits, None);
     }
 
+    /// No saved size until the window is first resized or closed, so a first
+    /// launch opens at the size that fits the content; a size saved by an
+    /// existing install still loads and round-trips.
+    #[test]
+    fn window_size_is_saved_only_once_set() {
+        let empty: Config = toml::from_str("").unwrap();
+        assert_eq!(empty.window, None);
+        assert!(!toml::to_string_pretty(&empty).unwrap().contains("[window]"));
+        let old: Config = toml::from_str("[window]\nwidth = 720.0\nheight = 614.0\n").unwrap();
+        let size = old.window.as_ref().expect("saved size");
+        assert_eq!((size.width, size.height), (720.0, 614.0));
+        let text = toml::to_string_pretty(&old).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), old);
+    }
+
     /// A `gui.toml` as written by an existing install keeps loading: the
     /// `[limits]` field names are the file format, so renaming one in the
-    /// shared `Limits` type would make existing files fail to parse.
+    /// shared `Limits` type would make existing files fail to parse. A file
+    /// saved before the jump limit existed gets it on at 6 dB.
     #[test]
     fn limits_table_in_the_current_file_format_loads() {
         let c: Config = toml::from_str("[limits]\nfloor_db = -55.5\nceiling_db = -12.0\n").unwrap();
@@ -190,20 +215,39 @@ mod tests {
             c.limits,
             Some(Limits {
                 floor_db: -55.5,
-                ceiling_db: -12.0
+                ceiling_db: -12.0,
+                jump_limit: true,
+                max_jump_db: 6.0,
             })
+        );
+    }
+
+    /// An older version reading a file written by this one ignores keys it
+    /// doesn't know, so a downgrade keeps the floor and ceiling.
+    #[test]
+    fn unknown_limits_keys_are_ignored() {
+        let c: Config = toml::from_str(
+            "[limits]\nfloor_db = -60.0\nceiling_db = -20.0\njump_limit = false\nmax_jump_db = 3.0\nsomething_new = 1\n",
+        )
+        .unwrap();
+        let l = c.limits.unwrap();
+        assert_eq!(
+            (l.ceiling_db, l.jump_limit, l.max_jump_db),
+            (-20.0, false, 3.0)
         );
     }
 
     /// The default limits are what a config with no saved limits is
     /// treated as by callers that need a value.
     #[test]
-    fn default_limits_are_minus_60_and_minus_20() {
+    fn default_limits_are_minus_60_and_minus_20_with_a_6_db_jump_limit() {
         assert_eq!(
             Limits::default(),
             Limits {
                 floor_db: -60.0,
-                ceiling_db: -20.0
+                ceiling_db: -20.0,
+                jump_limit: true,
+                max_jump_db: 6.0,
             }
         );
     }

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow};
 use topctl_device::guard::{self, GuardedError};
 use topctl_device::{Incoming, Session, SessionConfig};
-use topctl_proto::types::OutputLevel;
+use topctl_proto::types::{DecodeMode, OutputLevel};
 use topctl_proto::{Change, Event, Setting, Settings, Volume};
 use tracing::{debug, info, warn};
 
@@ -27,14 +27,16 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Every DAC write the app makes goes through here, so the log at the
 /// default level keeps a record of what was written and what came of it.
+/// `max_raise` is the user's jump limit (`Limits::max_raise`).
 fn write(
     s: &Session,
     cur: &Settings,
     setting: Setting,
     value: i32,
+    max_raise: Option<f64>,
     timeout: Duration,
 ) -> Result<topctl_device::WriteOutcome, GuardedError> {
-    let r = guard::write(s, cur, setting, value, timeout);
+    let r = guard::write(s, cur, setting, value, max_raise, timeout);
     match &r {
         Ok(_) => info!(?setting, value, "write"),
         Err(e) => warn!(?setting, value, "write refused or failed: {e}"),
@@ -62,11 +64,12 @@ pub enum Cmd {
     ApplyScene(Scene),
     /// Lower the volume by at least this many dB, keeping mute as it was,
     /// and confirm with a fresh snapshot. Used before the OS volume is
-    /// raised by the same amount.
+    /// raised by the same amount. In DAC mode the level can't be lowered,
+    /// so the reply says whether raising is still silent (muted).
     // Sent only by the Linux OS-volume hold (ctl.rs).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    LowerBy(f64, Sender<Result<()>>),
-    Limits(Limits),
+    LowerBy(f64, Sender<Result<Lowered>>),
+    Limits(LimitsChange),
     StepSize(i32),
     /// logind: the system is about to sleep / has woken.
     // Sent by logind (Linux) and the Unix test socket only.
@@ -75,6 +78,29 @@ pub enum Cmd {
     #[cfg_attr(not(unix), allow(dead_code))]
     Wake,
     Quit,
+}
+
+/// The answer to `Cmd::LowerBy`: whether the OS volume may now be raised.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum Lowered {
+    /// Lowered and confirmed: raise away.
+    Done,
+    /// DAC mode, muted: nothing was lowered, but raising is silent.
+    Muted,
+    /// DAC mode, unmuted: the level is fixed, so don't raise.
+    Fixed,
+}
+
+/// A change to the user's limits from the UI.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LimitsChange {
+    /// New floor and ceiling (the ruler's markers).
+    Markers { floor_db: f64, ceiling_db: f64 },
+    /// Jump limit on at this many dB (also a new number while on).
+    JumpOn(f64),
+    /// Jump limit off; the number is kept for turning it back on.
+    JumpOff,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -98,6 +124,9 @@ pub struct DacState {
     pub volume_ack: i32,
     /// Level of the volume write in flight, shown until it is confirmed.
     pub volume_target: Option<f64>,
+    /// Counts volume changes ignored because DAC mode fixes the level. The
+    /// window shows a short hint each time it goes up, instead of an error.
+    pub fixed_hint: u32,
 }
 
 impl DacState {
@@ -258,8 +287,8 @@ impl Dev {
                     Ok(Msg::Cmd(Cmd::LowerBy(_, reply))) => {
                         let _ = reply.send(Err(anyhow!("DAC not connected")));
                     }
-                    Ok(Msg::Cmd(Cmd::Limits(l))) => {
-                        self.state.limits = Some(l.normalized());
+                    Ok(Msg::Cmd(Cmd::Limits(c))) => {
+                        self.change_limits(c);
                         self.publish();
                     }
                     Ok(Msg::Cmd(Cmd::StepSize(n))) => self.step = n,
@@ -322,6 +351,16 @@ impl Dev {
         self.state.limits.unwrap_or_default()
     }
 
+    fn change_limits(&mut self, c: LimitsChange) {
+        match changed_limits(self.state.limits, c) {
+            Some(l) => {
+                info!(?l, "volume limits changed");
+                self.state.limits = Some(l);
+            }
+            None => warn!(?c, "jump limit change before the first connection; ignored"),
+        }
+    }
+
     fn serve(&mut self, s: &Session, live: &Liveness) -> Result<Exit> {
         let mut dirty = false;
         loop {
@@ -359,7 +398,7 @@ impl Dev {
                         Cmd::Sleep => return Ok(Exit::Sleep),
                         // A session from before the sleep is stale: start over.
                         Cmd::Wake => return Err(anyhow!("system resumed; reconnecting")),
-                        Cmd::Limits(l) => self.state.limits = Some(l.normalized()),
+                        Cmd::Limits(c) => self.change_limits(c),
                         Cmd::StepSize(n) => self.step = n,
                         // Volume writes confirm the level and update the
                         // cache themselves: skip the extra snapshot so a
@@ -387,21 +426,18 @@ impl Dev {
                             let cur = s.get_settings(TIMEOUT)?;
                             if dsd_locked(setting, &cur) {
                                 self.state.set_note(DSD_LOCKED, true);
+                            } else if let Some(why) = mute_first(setting, value, &cur) {
+                                self.set_loud(s, &cur, setting, value, why)?;
                             } else {
-                                let r = write(s, &cur, setting, value, TIMEOUT);
+                                let max_raise = self.limits().max_raise();
+                                let r = write(s, &cur, setting, value, max_raise, TIMEOUT);
                                 self.note_result(&format!("{setting:?}"), r.map(|_| ()))?;
                             }
                         }
                         Cmd::ApplyScene(scene) => self.apply_scene(s, &scene)?,
                         Cmd::LowerBy(db, reply) => {
-                            let r = lower_by(s, db);
-                            if let Err(e) = &r {
-                                self.state.set_note(
-                                    format!("Couldn't lower the DAC for the OS-volume hold: {e:#}"),
-                                    true,
-                                );
-                            }
-                            let _ = reply.send(r);
+                            // The hold shows its own status and warning.
+                            let _ = reply.send(lower_by(s, db));
                         }
                     }
                     self.refresh(s)?;
@@ -416,6 +452,33 @@ impl Dev {
                 self.publish();
             }
         }
+    }
+
+    /// Mute, then make a louder setting change (DAC mode, high output
+    /// level) that the guard only allows while muted, and say so.
+    fn set_loud(
+        &mut self,
+        s: &Session,
+        cur: &Settings,
+        setting: Setting,
+        value: i32,
+        why: &str,
+    ) -> Result<()> {
+        if let Err(e) = write(s, cur, Setting::Mute, 1, None, TIMEOUT) {
+            return self.note_result("mute", Err(e));
+        }
+        let cur = s.get_settings(TIMEOUT)?;
+        let max_raise = self.limits().max_raise();
+        let r = write(s, &cur, setting, value, max_raise, TIMEOUT);
+        let ok = r.is_ok();
+        self.note_result(&format!("{setting:?}"), r.map(|_| ()))?;
+        if ok {
+            self.state.set_note(
+                format!("Muted first: {why}. Unmute when you're ready."),
+                false,
+            );
+        }
+        Ok(())
     }
 
     fn refresh(&mut self, s: &Session) -> Result<()> {
@@ -455,6 +518,15 @@ impl Dev {
             }
         }
         let cur = s.get_settings(TIMEOUT)?;
+        if cur.decode_mode == DecodeMode::Dac {
+            // The DAC would refuse the write: say so quietly instead, with
+            // the fixed-volume hint. The note stays as it is: it may be the
+            // "Muted first" notice from switching to DAC mode, or an error
+            // the user hasn't read yet.
+            self.state.fixed_hint = self.state.fixed_hint.wrapping_add(1);
+            self.state.settings = Some(cur);
+            return Ok(());
+        }
         let lim = self.limits();
         let plan = match intent {
             Intent::Steps(n) => volume::step(cur.volume, n, lim),
@@ -468,7 +540,14 @@ impl Dev {
             // Show where the volume is going while the write runs.
             self.state.volume_target = Volume::from_raw(i64::from(raw)).ok().map(|v| v.db());
             self.publish();
-            let r = write(s, &cur, Setting::Volume, i32::from(raw), TIMEOUT);
+            let r = write(
+                s,
+                &cur,
+                Setting::Volume,
+                i32::from(raw),
+                lim.max_raise(),
+                TIMEOUT,
+            );
             self.state.volume_target = None;
             let confirmed = r
                 .as_ref()
@@ -496,7 +575,7 @@ impl Dev {
             ),
             Some(Limit::Jump) => format!(
                 "Raised by at most {} dB per step; drag again to go further.",
-                guard::MAX_JUMP_DB
+                lim.max_jump_db
             ),
             None => String::new(),
         };
@@ -540,7 +619,7 @@ impl Dev {
             } else {
                 e.value
             };
-            match write(s, &cur, e.field.setting(), value, TIMEOUT) {
+            match write(s, &cur, e.field.setting(), value, lim.max_raise(), TIMEOUT) {
                 Ok(_) => {}
                 Err(GuardedError::Session(topctl_device::SessionError::Disconnected(m))) => {
                     return Err(anyhow!(m));
@@ -569,6 +648,16 @@ fn dsd_locked(setting: Setting, cur: &Settings) -> bool {
     setting == Setting::DsdFilter && cur.output_level == OutputLevel::High
 }
 
+/// The guard allows DAC mode and the high output level only while muted.
+/// The app mutes first instead of refusing; returns why, for the banner.
+fn mute_first(setting: Setting, value: i32, cur: &Settings) -> Option<&'static str> {
+    match guard::check(setting, value, cur, None) {
+        Err(guard::Refusal::DacModeUnmuted) => Some("DAC mode is a fixed, full-level output"),
+        Err(guard::Refusal::HighLevelUnmuted) => Some("the high output level is louder"),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Intent {
     Steps(i32),
@@ -586,6 +675,39 @@ impl Intent {
     }
 }
 
+/// The limits after a change from the UI, normalized, or `None` if the
+/// change can't apply yet. Markers set before the first connection become
+/// the limits (no first-run ceiling then, as the user chose one). A jump
+/// change needs limits to exist: the UI disables the jump controls until
+/// then, so the first-run ceiling still comes from the DAC.
+fn changed_limits(current: Option<Limits>, c: LimitsChange) -> Option<Limits> {
+    let base = match (current, c) {
+        (Some(l), _) => l,
+        (None, LimitsChange::Markers { .. }) => Limits::default(),
+        (None, _) => return None,
+    };
+    let l = match c {
+        LimitsChange::Markers {
+            floor_db,
+            ceiling_db,
+        } => Limits {
+            floor_db,
+            ceiling_db,
+            ..base
+        },
+        LimitsChange::JumpOn(db) => Limits {
+            jump_limit: true,
+            max_jump_db: db,
+            ..base
+        },
+        LimitsChange::JumpOff => Limits {
+            jump_limit: false,
+            ..base
+        },
+    };
+    Some(l.normalized())
+}
+
 /// Flip a setting from a fresh snapshot. If the write finds the target
 /// already set (the snapshot the toggle was computed from was stale, seen
 /// once on the device), read again and flip from the new value, once.
@@ -596,7 +718,8 @@ fn toggle(
 ) -> Result<(), GuardedError> {
     for attempt in 0..2 {
         let cur = s.get_settings(TIMEOUT)?;
-        let out = write(s, &cur, setting, flip(&cur), TIMEOUT)?;
+        // Mute and standby only: the jump limit doesn't apply.
+        let out = write(s, &cur, setting, flip(&cur), None, TIMEOUT)?;
         if out.sent {
             return Ok(());
         }
@@ -611,8 +734,25 @@ fn toggle(
 /// Lower the DAC by at least `db`, keeping mute as it was (a volume write
 /// unmutes the DAC, so re-mute straight after if it was muted). Then
 /// confirm the result with a fresh snapshot.
-fn lower_by(s: &Session, db: f64) -> Result<()> {
+/// In DAC mode the volume is fixed: `lower_by` can't lower it, only say
+/// whether the DAC is muted. `None` in preamp mode.
+fn fixed_level(cur: &Settings) -> Option<Lowered> {
+    match (cur.decode_mode, cur.muted) {
+        (DecodeMode::Dac, true) => Some(Lowered::Muted),
+        (DecodeMode::Dac, false) => Some(Lowered::Fixed),
+        _ => None,
+    }
+}
+
+fn lower_by(s: &Session, db: f64) -> Result<Lowered> {
     let cur = s.get_settings(TIMEOUT)?;
+    if let Some(answer) = fixed_level(&cur) {
+        info!(
+            ?answer,
+            "DAC mode: not lowering the DAC for the OS-volume hold"
+        );
+        return Ok(answer);
+    }
     let target = volume::lowered_by(cur.volume, db)
         .ok_or_else(|| anyhow!("the DAC can't go {db:.1} dB below {}", cur.volume))?;
     info!(
@@ -620,10 +760,19 @@ fn lower_by(s: &Session, db: f64) -> Result<()> {
         to = target.db(),
         "lowering DAC before raising OS volume"
     );
-    write(s, &cur, Setting::Volume, i32::from(target.raw()), TIMEOUT)?;
+    // Quieter only, so the default jump limit never cuts it.
+    let max_raise = Some(guard::MAX_JUMP_DB);
+    write(
+        s,
+        &cur,
+        Setting::Volume,
+        i32::from(target.raw()),
+        max_raise,
+        TIMEOUT,
+    )?;
     if cur.muted {
         let now = s.get_settings(TIMEOUT)?;
-        write(s, &now, Setting::Mute, 1, TIMEOUT)?;
+        write(s, &now, Setting::Mute, 1, max_raise, TIMEOUT)?;
     }
     let fresh = s.get_settings(TIMEOUT)?;
     if fresh.volume.db() > cur.volume.db() - db + 1e-9 {
@@ -636,7 +785,7 @@ fn lower_by(s: &Session, db: f64) -> Result<()> {
     if cur.muted && !fresh.muted {
         return Err(anyhow!("DAC was muted but isn't after lowering"));
     }
-    Ok(())
+    Ok(Lowered::Done)
 }
 
 /// Apply a pushed change to the cached snapshot. Returns false for changes
@@ -661,4 +810,281 @@ fn apply_change(s: &mut Settings, c: &Change) -> bool {
         _ => return false,
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use topctl_device::transport::Mock;
+    use topctl_proto::command::{HANDSHAKE_READ, id};
+    use topctl_proto::frame::FrameKind;
+    use topctl_proto::settings::SETTINGS_FRAMES;
+    use topctl_proto::synthetic;
+
+    type Words = [u32; SETTINGS_FRAMES];
+
+    /// Snapshot word for each command the fake DAC applies writes to.
+    fn word_index(cmd: u16) -> Option<usize> {
+        Some(match cmd {
+            id::VOLUME => 9,
+            id::MUTE => 10,
+            id::LINE_MODE => 25,
+            id::DAC_VOLTAGE => 29,
+            _ => return None,
+        })
+    }
+
+    fn raw_db(db: f64) -> u32 {
+        u32::from(Volume::from_db(db).unwrap().raw())
+    }
+
+    /// A session on an in-memory E50 II (V1.69 behavior): answers the
+    /// handshake and 0x710C, applies and echoes writes, and unmutes on any
+    /// volume write as the real DAC does. `edit` sets up the snapshot.
+    fn fake_dac(edit: impl FnOnce(&mut Words)) -> (Mock, Session) {
+        let mut words = synthetic::settings_words();
+        words[9] = raw_db(-30.0);
+        words[10] = 0;
+        edit(&mut words);
+        let words = Mutex::new(words);
+        let mock = Mock::new();
+        mock.set_responder(Box::new(move |f| {
+            let mut out = vec![[0u8; 16]; 2];
+            match (f.kind, f.cmd) {
+                (FrameKind::ReadNack, HANDSHAKE_READ) => {
+                    out.push(synthetic::message(FrameKind::ReadNack, HANDSHAKE_READ, &[0xc0])[0]);
+                }
+                (FrameKind::ReadNack, id::GET_SETTINGS) => {
+                    out.extend(synthetic::settings_frames(&words.lock().unwrap()));
+                }
+                (FrameKind::WriteNack, cmd) => {
+                    let mut w = words.lock().unwrap();
+                    if let Some(i) = word_index(cmd) {
+                        w[i] = f.data;
+                    }
+                    if cmd == id::VOLUME {
+                        w[10] = 0;
+                    }
+                    out.push(synthetic::push(cmd, f.data));
+                }
+                _ => {}
+            }
+            out
+        }));
+        let (r, w) = mock.split();
+        let config = SessionConfig {
+            heartbeat_interval: Duration::from_millis(50),
+            handshake_gap: Duration::from_millis(1),
+            settle: Duration::from_millis(1),
+            handshake_timeout: Duration::from_millis(500),
+            ..SessionConfig::default()
+        };
+        let session = Session::open(Box::new(r), Box::new(w), config).unwrap();
+        (mock, session)
+    }
+
+    /// Setting writes the fake DAC received, in order, as (command, value).
+    fn setting_writes(mock: &Mock) -> Vec<(u16, u32)> {
+        mock.written()
+            .iter()
+            .filter(|f| f.kind == FrameKind::WriteNack && word_index(f.cmd).is_some())
+            .map(|f| (f.cmd, f.data))
+            .collect()
+    }
+
+    /// A device thread state without a thread, for calling its methods.
+    fn dev() -> Dev {
+        let (tx, rx) = channel();
+        Dev {
+            rx,
+            tx,
+            state: DacState {
+                link: Link::Connected,
+                limits: Some(saved()),
+                ..DacState::default()
+            },
+            step: 1,
+            on_state: Box::new(|_| {}),
+            pending: VecDeque::new(),
+        }
+    }
+
+    fn dac_word() -> u32 {
+        DecodeMode::Dac.raw() as u32
+    }
+
+    #[test]
+    fn set_loud_mutes_first_then_switches_and_says_so() {
+        let high = OutputLevel::High.raw();
+        for (setting, value, cmd) in [
+            (Setting::DecodeMode, DecodeMode::Dac.raw(), id::LINE_MODE),
+            (Setting::OutputLevel, high, id::DAC_VOLTAGE),
+        ] {
+            let (mock, s) = fake_dac(|_| {});
+            let cur = s.get_settings(TIMEOUT).unwrap();
+            let why = mute_first(setting, value, &cur).expect("a loud change while unmuted");
+            let mut d = dev();
+            d.set_loud(&s, &cur, setting, value, why).unwrap();
+            // The mute goes first and the switch second: with the mute
+            // dropped, or the switch made from the snapshot read before
+            // the mute, the guard refuses the switch and it never appears.
+            assert_eq!(
+                setting_writes(&mock),
+                [(id::MUTE, 1), (cmd, value as u32)],
+                "{setting:?}"
+            );
+            let now = s.get_settings(TIMEOUT).unwrap();
+            assert!(now.muted, "{setting:?}");
+            assert_eq!(setting.current(&now), value, "{setting:?}");
+            assert_eq!(
+                d.state.note,
+                format!("Muted first: {why}. Unmute when you're ready.")
+            );
+            assert!(!d.state.note_is_error);
+        }
+    }
+
+    #[test]
+    fn volume_in_dac_mode_writes_nothing_and_keeps_the_note() {
+        for intent in [Intent::Steps(4), Intent::Absolute(-20.0)] {
+            let (mock, s) = fake_dac(|w| {
+                w[10] = 1;
+                w[25] = dac_word();
+            });
+            let mut d = dev();
+            let banner =
+                "Muted first: DAC mode is a fixed, full-level output. Unmute when you're ready.";
+            d.state.set_note(banner, false);
+            d.volume(&s, intent).unwrap();
+            d.volume(&s, intent).unwrap();
+            assert_eq!(setting_writes(&mock), [], "{intent:?}");
+            assert_eq!(d.state.fixed_hint, 2, "{intent:?}");
+            assert_eq!(d.state.note, banner, "{intent:?}");
+            assert!(!d.state.note_is_error);
+            // An unread error stays up too.
+            d.state.set_note("Not changed: something", true);
+            d.volume(&s, intent).unwrap();
+            assert_eq!(d.state.note, "Not changed: something");
+            assert!(d.state.note_is_error);
+            assert_eq!(d.state.settings.unwrap().decode_mode, DecodeMode::Dac);
+        }
+        // The same request in preamp mode does write, so the empty list
+        // above means the early return held the write back.
+        let (mock, s) = fake_dac(|_| {});
+        let mut d = dev();
+        d.volume(&s, Intent::Steps(4)).unwrap();
+        assert_eq!(setting_writes(&mock).len(), 1);
+        assert_eq!(d.state.fixed_hint, 0);
+    }
+
+    #[test]
+    fn lower_by_in_dac_mode_answers_without_writing() {
+        for (muted, answer) in [(false, Lowered::Fixed), (true, Lowered::Muted)] {
+            let (mock, s) = fake_dac(|w| {
+                w[10] = u32::from(muted);
+                w[25] = dac_word();
+            });
+            assert_eq!(lower_by(&s, 6.0).unwrap(), answer, "muted {muted}");
+            assert_eq!(setting_writes(&mock), [], "muted {muted}");
+        }
+        // Preamp mode lowers (and keeps mute), so the fake does see writes.
+        let (mock, s) = fake_dac(|w| w[10] = 1);
+        assert_eq!(lower_by(&s, 6.0).unwrap(), Lowered::Done);
+        assert_eq!(
+            setting_writes(&mock),
+            [(id::VOLUME, raw_db(-36.0)), (id::MUTE, 1)]
+        );
+    }
+
+    #[test]
+    fn dac_mode_answers_the_hold_without_lowering() {
+        let mut words = [0u32; 49];
+        assert_eq!(fixed_level(&Settings::from_words(&words).unwrap()), None);
+        let mut s = Settings::from_words(&words).unwrap();
+        s.decode_mode = DecodeMode::Dac;
+        assert_eq!(fixed_level(&s), Some(Lowered::Fixed));
+        words[10] = 1;
+        let mut s = Settings::from_words(&words).unwrap();
+        s.decode_mode = DecodeMode::Dac;
+        assert_eq!(fixed_level(&s), Some(Lowered::Muted));
+    }
+
+    #[test]
+    fn loud_settings_mute_first_only_when_unmuted() {
+        let mut words = [0u32; 49];
+        let unmuted = Settings::from_words(&words).unwrap();
+        words[10] = 1;
+        let muted = Settings::from_words(&words).unwrap();
+        let dac = DecodeMode::Dac.raw();
+        let high = OutputLevel::High.raw();
+        assert!(mute_first(Setting::DecodeMode, dac, &unmuted).is_some());
+        assert!(mute_first(Setting::OutputLevel, high, &unmuted).is_some());
+        assert_eq!(mute_first(Setting::DecodeMode, dac, &muted), None);
+        assert_eq!(mute_first(Setting::OutputLevel, high, &muted), None);
+        // Back to preamp or low level is quieter: no mute.
+        assert_eq!(
+            mute_first(Setting::DecodeMode, DecodeMode::Preamp.raw(), &unmuted),
+            None
+        );
+        assert_eq!(
+            mute_first(Setting::OutputLevel, OutputLevel::Low.raw(), &unmuted),
+            None
+        );
+    }
+
+    fn saved() -> Limits {
+        Limits {
+            floor_db: -60.0,
+            ceiling_db: -10.0,
+            jump_limit: true,
+            max_jump_db: 3.0,
+        }
+    }
+
+    #[test]
+    fn markers_keep_the_jump_limit() {
+        let off = Limits {
+            jump_limit: false,
+            ..saved()
+        };
+        let l = changed_limits(
+            Some(off),
+            LimitsChange::Markers {
+                floor_db: -70.0,
+                ceiling_db: -15.0,
+            },
+        )
+        .unwrap();
+        assert_eq!((l.floor_db, l.ceiling_db), (-70.0, -15.0));
+        assert_eq!((l.jump_limit, l.max_jump_db), (false, 3.0));
+    }
+
+    #[test]
+    fn jump_changes_keep_the_markers_and_the_number() {
+        let off = changed_limits(Some(saved()), LimitsChange::JumpOff).unwrap();
+        assert_eq!(off.max_raise(), None);
+        assert_eq!((off.ceiling_db, off.max_jump_db), (-10.0, 3.0));
+        let on = changed_limits(Some(off), LimitsChange::JumpOn(off.max_jump_db)).unwrap();
+        assert_eq!(on.max_raise(), Some(3.0));
+        let snapped = changed_limits(Some(on), LimitsChange::JumpOn(12.3)).unwrap();
+        assert_eq!(snapped.max_raise(), Some(12.5));
+        let held = changed_limits(Some(on), LimitsChange::JumpOn(90.0)).unwrap();
+        assert_eq!(held.max_raise(), Some(30.0));
+    }
+
+    #[test]
+    fn before_the_first_connection_only_markers_apply() {
+        assert_eq!(changed_limits(None, LimitsChange::JumpOff), None);
+        assert_eq!(changed_limits(None, LimitsChange::JumpOn(3.0)), None);
+        let l = changed_limits(
+            None,
+            LimitsChange::Markers {
+                floor_db: -70.0,
+                ceiling_db: -30.0,
+            },
+        )
+        .unwrap();
+        assert_eq!(l.max_raise(), Some(guard::MAX_JUMP_DB));
+    }
 }

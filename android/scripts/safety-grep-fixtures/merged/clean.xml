@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A merged manifest: full class names, a library's unexported provider. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.aldis.topcontrol">
+    <application android:name="dev.aldis.topcontrol.TopControlApp">
+        <activity android:name="dev.aldis.topcontrol.MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider android:name="androidx.startup.InitializationProvider" android:exported="false" android:authorities="dev.aldis.topcontrol.androidx-startup" />
+    </application>
+</manifest>

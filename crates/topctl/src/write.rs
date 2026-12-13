@@ -126,11 +126,12 @@ fn check_safety(setting: Setting, value: i32, s: &Settings, flags: WriteFlags) -
         return Ok(());
     }
     // The rules are shared with the GUI (topctl_device::guard); only the CLI's
-    // wording, with its --allow-jump hint, lives here.
-    guard::check(setting, value, s).map_err(|r| {
+    // wording, with its --allow-jump hint, lives here. The CLI's jump limit
+    // is always MAX_JUMP_DB; only the apps let the user change it.
+    guard::check(setting, value, s, Some(MAX_JUMP_DB)).map_err(|r| {
         let msg = match r {
-            Refusal::VolumeJump { gain_db } => format!(
-                "refusing to raise volume by {gain_db:.1} dB in one step (limit {MAX_JUMP_DB} dB); \
+            Refusal::VolumeJump { gain_db, limit_db } => format!(
+                "refusing to raise volume by {gain_db:.1} dB in one step (limit {limit_db} dB); \
                  pass --allow-jump, or step up in smaller increments"
             ),
             Refusal::DacModeUnmuted => {

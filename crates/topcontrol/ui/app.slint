@@ -1,4 +1,5 @@
-// Top Control desktop GUI: main window, Settings window and the scene dialog.
+// Top Control desktop GUI: main window, Settings window, the scene dialog
+// and the jump-limit confirmation.
 // All state lives in the `Dac` global; Rust sets it and handles the
 // callbacks. Each window has its own copy of the global, so Rust pushes
 // every update to each window.
@@ -42,6 +43,19 @@ export global Dac {
     in-out property <float> ceiling-db: -20;
     in-out property <float> floor-db: -60;
     in property <bool> volume-fixed;
+    // DAC mode: the left column shows the mode instead of the volume.
+    out property <bool> dac-mode: connected && volume-fixed;
+    // Up for a few seconds after a volume change was ignored in DAC mode.
+    in property <bool> fixed-hint;
+    // Jump limit (Settings window): the largest raise in one change, or
+    // off. jump-known is false until the first connection has set the
+    // limits; until then the controls are disabled, so a change here can't
+    // stand in for the first-run ceiling.
+    in property <bool> jump-known;
+    in-out property <bool> jump-enabled: true;
+    in property <float> jump-db: 6;
+    in property <float> jump-min: 1;
+    in property <float> jump-max: 30;
 
     // Right column
     in property <[Choice]> inputs: [{label: "USB", enabled: true}, {label: "Optical", enabled: true}, {label: "Coaxial", enabled: true}, {label: "Bluetooth", enabled: true}];
@@ -76,6 +90,7 @@ export global Dac {
     in-out property <bool> keys-enabled: true;
     in-out property <int> key-step-index;
     in-out property <bool> hold-enabled;
+    in-out property <bool> dac-os-volume-enabled;
     in-out property <bool> autostart-enabled: true;
     in-out property <bool> update-enabled: true;
     in property <string> autostart-status;
@@ -98,6 +113,11 @@ export global Dac {
     callback toggle-mute();
     callback toggle-power();
     callback limits-changed(float, float);
+    // Turn the jump limit on at this many dB, or change the number.
+    callback jump-set(float);
+    // The switch was turned off: ask first (JumpOffDialog). Rust turns the
+    // limit off only when the user confirms.
+    callback ask-jump-off();
     callback set(string, int);
     callback set-balance(float);
     callback prefs-changed();
@@ -153,10 +173,42 @@ global Scale {
     }
 }
 
-global Colors {
+// App colors. `accent` is the highlight and follows the desktop accent color.
+// Slint's Fluent style tints Palette.accent-background with the system
+// accent (XDG portal on Linux, controlAccentColor on macOS, DWM colorization
+// on Windows) and keeps Fluent's own lightness, so it stays readable on light
+// and dark themes. With no accent reported it's Fluent's blue, as before.
+// Exported so Rust can set `system-accent` and tests can read the result.
+export global Colors {
+    // Set from Rust on Windows and macOS only (src/accent.rs): on Windows
+    // Slint re-reads the accent only when light or dark changes, and on
+    // macOS it never gets it. Transparent means "use the Palette".
+    in property <color> system-accent: transparent;
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> accent: system-accent.alpha > 0 ? root.tint(system-accent) : Palette.accent-background;
     out property <color> warning: dark ? #f2b84b : #a85d00;
     out property <color> danger: dark ? #ff6b6b : #c42b1c;
+    // Hearing-safety cue for a volume outside the markers. Amber, unless
+    // the accent is close to amber and red is further from it. The cue also
+    // changes shape (see VolumeSlider and Ruler), so it never relies on
+    // color alone.
+    out property <bool> accent-like-warning: root.hue-gap(accent, warning) < 40 && root.hue-gap(accent, danger) > root.hue-gap(accent, warning);
+    out property <color> outside: accent-like-warning ? danger : warning;
+
+    // Same rule as Fluent's own accent tint: the accent's hue and chroma at
+    // the lightness of Fluent's default accent for this theme.
+    pure function tint(c: color) -> color {
+        return oklch((dark ? #60CDFF : #005FB8).to-oklch().lightness, c.to-oklch().chroma, c.to-oklch().hue);
+    }
+    // Hue distance in degrees (0 to 180). 180 for a gray, whose hue means
+    // nothing.
+    pure function hue-gap(a: color, b: color) -> float {
+        if a.to-oklch().chroma < 0.04 || b.to-oklch().chroma < 0.04 {
+            return 180;
+        }
+        let d = abs(a.to-oklch().hue - b.to-oklch().hue);
+        return min(d, 360 - d);
+    }
     out property <color> track: dark ? #3a3a3a : #d6d6d6;
     out property <color> tick: dark ? #8a8a8a : #707070;
 }
@@ -187,7 +239,7 @@ component Ruler {
         y: Scale.y-of(root.ceiling, root.height);
         width: 4px;
         height: Scale.y-of(root.floor, root.height) - Scale.y-of(root.ceiling, root.height);
-        background: Palette.accent-background;
+        background: Colors.accent;
         border-radius: 2px;
     }
     // Ticks every 10 dB
@@ -212,13 +264,13 @@ component Ruler {
             color: Colors.tick;
         }
     }
-    // Current value
+    // Current value: thicker when outside the markers.
     Rectangle {
         x: 34px;
-        y: Scale.y-of(root.value, root.height) - 1px;
+        y: Scale.y-of(root.value, root.height) - self.height / 2;
         width: 16px;
-        height: 2px;
-        background: root.outside ? Colors.warning : Palette.foreground;
+        height: root.outside ? 4px : 2px;
+        background: root.outside ? Colors.outside : Palette.foreground;
     }
     // Ceiling marker
     ceil-ta := TouchArea {
@@ -243,7 +295,11 @@ component Ruler {
             width: 12px;
             height: 12px;
             commands: "M 0 6 L 12 0 L 12 12 Z";
-            fill: ceil-ta.pressed || ceil-ta.has-hover ? Palette.accent-background.brighter(20%) : Palette.accent-background;
+            fill: ceil-ta.pressed || ceil-ta.has-hover ? Colors.accent.brighter(20%) : Colors.accent;
+            // Outlined, so the ceiling stands out from the floor marker
+            // even with a gray accent.
+            stroke: Palette.foreground;
+            stroke-width: 1px;
         }
         Text {
             x: 13px;
@@ -336,16 +392,18 @@ component VolumeSlider {
         width: 6px;
         height: root.track-h + Scale.pad - root.y-of(root.shown);
         border-radius: 3px;
-        background: root.enabled ? Palette.accent-background : Colors.tick;
+        background: root.enabled ? Colors.accent : Colors.tick;
     }
     Rectangle {
         x: (root.width - 26px) / 2;
         y: root.y-of(root.shown) - 9px;
         width: 26px;
         height: 18px;
-        border-radius: 9px;
-        background: root.outside ? Colors.warning : (root.enabled ? Palette.accent-background : Colors.tick);
-        border-width: fs.has-focus ? 2px : 0px;
+        // Outside the markers the handle turns square and outlined, so the
+        // cue doesn't rely on color alone.
+        border-radius: root.outside ? 3px : 9px;
+        background: root.outside ? Colors.outside : (root.enabled ? Colors.accent : Colors.tick);
+        border-width: fs.has-focus || root.outside ? 2px : 0px;
         border-color: Palette.foreground;
     }
     ta := TouchArea {
@@ -391,22 +449,81 @@ component VolumeSlider {
     }
 }
 
+// DAC mode fixes the level, so instead of the volume controls show the
+// mode, mute and standby, and a way back to preamp mode.
+component DacModePanel {
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "DAC mode";
+                font-size: 34px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                color: Palette.foreground;
+            }
+            Text {
+                text: !Dac.powered ? "standby" : (Dac.muted ? "muted" : (Dac.fixed-hint ? "Volume is fixed in DAC mode" : "Fixed, full-level output"));
+                horizontal-alignment: center;
+                color: !Dac.powered || Dac.muted || Dac.fixed-hint ? Colors.warning : Colors.tick;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            Button {
+                text: Dac.muted ? "Unmute" : "Mute";
+                primary: Dac.muted;
+                clicked => {
+                    Dac.toggle-mute();
+                }
+            }
+            Button {
+                text: Dac.powered ? "Standby" : "Wake";
+                clicked => {
+                    Dac.toggle-power();
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            // Preamp mode starts at the DAC's stored volume, which is
+            // always quieter than DAC mode's fixed level.
+            Button {
+                text: "Switch to preamp (" + Dac.volume-db.to-fixed(1) + " dB)";
+                enabled: Dac.powered;
+                clicked => {
+                    Dac.set("decode-mode", 0);
+                }
+            }
+        }
+    }
+}
+
 component LeftColumn {
     VerticalLayout {
         spacing: 10px;
-        HorizontalLayout {
+        if Dac.dac-mode: DacModePanel {
+            min-height: 220px;
+            vertical-stretch: 1;
+        }
+        if !Dac.dac-mode: HorizontalLayout {
             spacing: 8px;
             VerticalLayout {
                 alignment: center;
                 Text {
-                    text: Dac.volume-text;
+                    // The warning sign keeps "outside your limits" readable
+                    // without relying on color.
+                    text: Dac.volume-outside ? "⚠ " + Dac.volume-text : Dac.volume-text;
                     font-size: 34px;
                     font-weight: 600;
-                    color: !Dac.connected ? Colors.tick : (Dac.volume-outside ? Colors.warning : Palette.foreground);
+                    color: !Dac.connected ? Colors.tick : (Dac.volume-outside ? Colors.outside : Palette.foreground);
                 }
                 Text {
-                    text: !Dac.connected ? "not connected" : (!Dac.powered ? "standby" : (Dac.muted ? "muted" : (Dac.volume-outside ? "outside your limits" : (Dac.volume-fixed ? "DAC mode: fixed level" : " "))));
-                    color: Dac.muted || Dac.volume-outside || !Dac.powered ? Colors.warning : Colors.tick;
+                    text: !Dac.connected ? "not connected" : (!Dac.powered ? "standby" : (Dac.muted ? "muted" : (Dac.volume-outside ? "outside your limits" : " ")));
+                    color: Dac.muted || !Dac.powered ? Colors.warning : (Dac.volume-outside ? Colors.outside : Colors.tick);
                 }
             }
             VerticalLayout {
@@ -429,7 +546,7 @@ component LeftColumn {
                 }
             }
         }
-        HorizontalLayout {
+        if !Dac.dac-mode: HorizontalLayout {
             spacing: 4px;
             min-height: 220px;
             vertical-stretch: 1;
@@ -648,11 +765,21 @@ export component MainWindow inherits Window {
     title: "Top Control";
     icon: @image-url("../../../assets/icon.svg");
     preferred-width: 720px;
+    // Rust sizes the window instead: to fit-height until the user resizes
+    // it, then to the size they chose.
     preferred-height: 480px;
     min-width: 340px;
     min-height: 320px;
     background: Palette.background;
     property <bool> wide: self.width >= 640px;
+    // The height that shows everything without scrolling, at the current
+    // width (narrow stacks the columns), note included. Rust fits the
+    // window to it again when it changes (fit-changed).
+    out property <length> fit-height: hdr.preferred-height + (Dac.note != "" ? note.preferred-height : 0px) + body.preferred-height;
+    callback fit-changed();
+    changed fit-height => {
+        root.fit-changed();
+    }
     // Fired on every size change; Rust saves the size once it settles, so
     // an exit that skips the normal shutdown (Cmd-Q on macOS) keeps it.
     callback resized();
@@ -665,7 +792,7 @@ export component MainWindow inherits Window {
 
     VerticalLayout {
         // Header
-        Rectangle {
+        hdr := Rectangle {
             background: Palette.alternate-background;
             HorizontalLayout {
                 padding-left: 14px;
@@ -699,7 +826,10 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        if Dac.note != "": Rectangle {
+        // Always there, so fit-height can count it; no height without a note.
+        note := Rectangle {
+            visible: Dac.note != "";
+            height: self.visible ? self.preferred-height : 0px;
             background: Dac.note-is-error ? Colors.danger.with-alpha(0.18) : Colors.warning.with-alpha(0.16);
             HorizontalLayout {
                 padding-left: 14px;
@@ -750,15 +880,45 @@ export component MainWindow inherits Window {
 export component SettingsWindow inherits Window {
     title: "Top Control settings";
     icon: @image-url("../../../assets/icon.svg");
-    // Set from Rust (CARGO_PKG_VERSION).
+    // Set from Rust: `v0.6.0 (abc1234)` (display_version in main.rs).
     in property <string> version;
     preferred-width: 520px;
+    // Rust sizes the window to fit-height when it first opens.
     preferred-height: 600px;
     min-width: 340px;
     min-height: 300px;
     background: Palette.background;
     property <bool> on: Dac.connected && Dac.powered;
+    property <bool> jump-error;
+    // The saved number changed (a commit, normalized by Rust): show it, as
+    // typing in the field replaced its binding.
+    property <float> jump-saved: Dac.jump-db;
+    changed jump-saved => {
+        jump-edit.text = self.jump-saved;
+    }
+    // The height that shows everything without scrolling, at the current
+    // width (the content differs per OS).
+    out property <length> fit-height: body.preferred-height + foot.preferred-height;
     callback close-requested();
+
+    // Save the typed number if it's in range, else put the saved one back.
+    // Runs on Enter, when the field loses focus, and when the window closes
+    // (Rust calls it), so a typed number is never left showing unsaved.
+    public function commit-jump() {
+        if !Dac.jump-enabled {
+            return;
+        }
+        let t = jump-edit.text;
+        if t.is-float() && t.to-float() >= Dac.jump-min && t.to-float() <= Dac.jump-max {
+            root.jump-error = false;
+            if t.to-float() != Dac.jump-db {
+                Dac.jump-set(t.to-float());
+            }
+        } else {
+            root.jump-error = true;
+        }
+        jump-edit.text = Dac.jump-db;
+    }
 
     VerticalLayout {
         sv := ScrollView {
@@ -797,7 +957,7 @@ export component SettingsWindow inherits Window {
                             }
                         }
                         Text {
-                            text: "DAC mode and the high output level are louder, so the DAC must be muted before you switch to them.";
+                            text: "DAC mode and the high output level are louder, so the app mutes the DAC before switching to them. Unmute when you're ready.";
                             wrap: word-wrap;
                             font-size: 11px;
                             color: Colors.tick;
@@ -825,6 +985,67 @@ export component SettingsWindow inherits Window {
                                     Dac.set("dim", self.current-index);
                                 }
                             }
+                        }
+                    }
+                }
+                GroupBox {
+                    title: "Volume safety";
+                    VerticalLayout {
+                        spacing: 8px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Switch {
+                                text: "Raise the volume by at most";
+                                checked <=> Dac.jump-enabled;
+                                enabled: Dac.jump-known;
+                                toggled => {
+                                    if self.checked {
+                                        Dac.jump-set(Dac.jump-db);
+                                    } else {
+                                        // Stays on until the dialog is confirmed.
+                                        self.checked = true;
+                                        Dac.ask-jump-off();
+                                    }
+                                }
+                            }
+                            jump-edit := LineEdit {
+                                width: 76px;
+                                input-type: decimal;
+                                horizontal-alignment: right;
+                                text: Dac.jump-db;
+                                enabled: Dac.jump-known && Dac.jump-enabled;
+                                accepted => {
+                                    root.commit-jump();
+                                }
+                                changed has-focus => {
+                                    if !self.has-focus {
+                                        root.commit-jump();
+                                    }
+                                }
+                            }
+                            Text {
+                                text: "dB at a time";
+                                vertical-alignment: center;
+                                color: Palette.foreground;
+                            }
+                        }
+                        if root.jump-error: Text {
+                            text: "Enter a number from \{Dac.jump-min} to \{Dac.jump-max} dB.";
+                            font-size: 11px;
+                            color: Colors.danger;
+                        }
+                        if Dac.jump-known && !Dac.jump-enabled: Text {
+                            text: "Off: volume changes are not capped. One change can go straight to your ceiling.";
+                            wrap: word-wrap;
+                            font-size: 11px;
+                            color: Colors.warning;
+                        }
+                        Text {
+                            text: Dac.jump-known ? "Each change, from keys, scroll, the slider or a scene, raises the volume by no more than this. Your ceiling still applies." : "Connect the DAC once to change this.";
+                            wrap: word-wrap;
+                            font-size: 11px;
+                            color: Colors.tick;
                         }
                     }
                 }
@@ -869,6 +1090,24 @@ export component SettingsWindow inherits Window {
                                 wrap: word-wrap;
                                 font-size: 11px;
                                 color: Colors.tick;
+                            }
+                            VerticalLayout {
+                                padding-left: 24px;
+                                spacing: 4px;
+                                Switch {
+                                    text: "In DAC mode, the volume keys set the OS volume";
+                                    checked <=> Dac.dac-os-volume-enabled;
+                                    enabled: Dac.hold-enabled;
+                                    toggled => {
+                                        Dac.prefs-changed();
+                                    }
+                                }
+                                Text {
+                                    text: "DAC mode fixes the DAC's level, so the keys go back to Plasma and the hold pauses. The OS volume is digital, so playback is no longer bit-perfect. Back in preamp mode, the app lowers the DAC first, then puts the OS volume back to 100%.";
+                                    wrap: word-wrap;
+                                    font-size: 11px;
+                                    color: Colors.tick;
+                                }
                             }
                             Text {
                                 text: Dac.audio-status;
@@ -923,6 +1162,7 @@ export component SettingsWindow inherits Window {
                         Text {
                             text: "Top Control \{root.version}: an unofficial app for TOPPING DACs. MIT OR Apache-2.0.";
                             color: Palette.foreground;
+                            wrap: word-wrap;
                         }
                         AboutSlint {
                             max-height: 120px;
@@ -931,7 +1171,7 @@ export component SettingsWindow inherits Window {
                 }
             }
         }
-        HorizontalLayout {
+        foot := HorizontalLayout {
             padding: 10px;
             alignment: end;
             Button {
@@ -1027,6 +1267,85 @@ export component SceneDialog inherits Window {
                 enabled: root.name != "";
                 clicked => {
                     root.save();
+                }
+            }
+        }
+    }
+}
+
+// Asked before the jump limit is turned off, on Linux. macOS and Windows
+// show the system's own alert instead (alert.rs), with the heading and body
+// read from here so the wording lives in one place. Cancel is the default:
+// Enter and Escape cancel, and closing the window counts as Cancel (Rust).
+export component JumpOffDialog inherits Window {
+    title: "Turn off the jump limit";
+    icon: @image-url("../../../assets/icon.svg");
+    // A fixed size, like a system message box.
+    width: 440px;
+    background: Palette.background;
+    out property <string> heading: "Turn off the volume jump limit?";
+    out property <string> body: "Volume changes will no longer be capped. One change, such as dragging the slider to the top, can go straight to your ceiling. Sudden loud jumps can hurt your hearing and your equipment.";
+    callback confirm();
+    callback cancel();
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape || e.text == Key.Return {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 18px;
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 14px;
+                // Warning triangle with the exclamation mark cut out.
+                VerticalLayout {
+                    alignment: start;
+                    Path {
+                        width: 36px;
+                        height: 36px;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        fill: Colors.warning;
+                        fill-rule: evenodd;
+                        commands: "M12 2 L23 21 L1 21 Z M11 9 L13 9 L13 15 L11 15 Z M11 17 L13 17 L13 19 L11 19 Z";
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.heading;
+                        font-size: 15px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        color: Palette.foreground;
+                    }
+                    Text {
+                        text: root.body;
+                        wrap: word-wrap;
+                        color: Palette.foreground;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Button {
+                    text: "Cancel";
+                    primary: true;
+                    clicked => {
+                        root.cancel();
+                    }
+                }
+                Button {
+                    text: "Turn off";
+                    clicked => {
+                        root.confirm();
+                    }
                 }
             }
         }

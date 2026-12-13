@@ -14,7 +14,12 @@ anyhow.workspace = true
 serde.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-slint = "1.19"
+# unstable-winit-030: the winit accessor, for the monitor a window is on
+# (its height caps the fitted window, main.rs) and, on macOS, bringing the
+# window to the front when a second copy starts (ui::show_main). It's
+# Slint's unstable API, so it's tied to Slint 1.19 (the lockfile has
+# 1.19.1, and macOS pins i-slint-core to it): bump them together.
+slint = { version = "1.19", features = ["unstable-winit-030"] }
 toml = "1"
 dirs = "6"
 serde_json.workspace = true
@@ -38,9 +43,12 @@ zbus = { version = "5", default-features = false, features = ["blocking-api", "a
 resvg = { version = "0.49", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Bring the window to the front when a second copy starts (ui::show_main).
-# The winit accessor is Slint's unstable API, so it is tied to Slint 1.19.
-slint = { version = "1.19", features = ["unstable-winit-030"] }
+# Reads the accent color: Slint 1.19.1 never gets it on macOS (see
+# src/accent.rs).
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSColor", "NSColorSpace", "objc2-core-foundation"] }
+# Sets Slint's accent so standard widgets follow too. An internal crate, so
+# pinned to the exact Slint version: bump both together.
+i-slint-core = "=1.19.1"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 # Tray: menu bar on macOS, notification area on Windows (systray.rs).
@@ -50,12 +58,20 @@ slint = { version = "1.19", features = ["unstable-winit-030"] }
 tray-icon = { version = "0.28", default-features = false }
 # Renders the tray icon SVGs at run time, as on Linux.
 resvg = { version = "0.49", default-features = false }
+# The system's own alert for turning the jump limit off (alert.rs): NSAlert
+# on macOS, TaskDialog on Windows. TaskDialog is what lets the buttons say
+# "Cancel" and "Turn off"; it needs Common Controls 6 (see build.rs).
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
+# The window handle rfd attaches the alert to.
+slint = { version = "1.19", features = ["raw-window-handle-06"] }
 
 [target.'cfg(windows)'.dependencies]
 # Start at login (autostart.rs): the HKCU Run value. Microsoft's safe
 # registry API; 0.6 shares windows-link, windows-result and windows-strings
 # with what the lockfile already has.
 windows-registry = "0.6"
+# Live accent color: UISettings.ColorValuesChanged (see src/accent.rs).
+windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement"] }
 
 [target.'cfg(unix)'.dependencies]
 # SIGINT, SIGTERM and SIGHUP end the event loop, so every exit saves.
@@ -63,6 +79,9 @@ signal-hook = "0.3"
 
 [build-dependencies]
 slint-build = "1.19"
+# Windows only (build.rs checks the target): embeds the manifest that asks
+# for Common Controls 6. Pure Rust, so cross-builds need no resource compiler.
+embed-manifest = "1.5"
 
 # The workspace forbids unsafe code, but the code Slint generates carries
 # `#[allow(unsafe_code)]`, which `forbid` rejects. `deny` still keeps unsafe
@@ -77,3 +96,6 @@ all = { level = "warn", priority = -1 }
 [dev-dependencies]
 slint = { version = "1.19", features = ["renderer-software", "software-renderer-systemfonts"] }
 png = "0.18"
+# Sets the system accent color in tests/accent.rs and the snapshots. Pinned
+# to Slint's exact version: it reaches into Slint's internals.
+i-slint-backend-testing = "=1.19.1"

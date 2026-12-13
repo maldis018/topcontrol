@@ -18,7 +18,7 @@ A write (tested: `0x7103` mute = 1, then = 0) is echoed once as a type 0x20 fram
 
 Every writable setting was written and confirmed by echo plus readback on the device: mute, input, output, PCM and DSD filter, brightness, balance (including negative values), polarity, preamp/DAC mode, output level, auto-off, dim timeout and volume. In DAC mode the volume write is refused by topctl, as the web app does.
 
-Any volume write unmutes the device, like a volume step from the remote. No other write changes mute. topctl's 6 dB volume-jump guard therefore applies whether or not the device is muted.
+Any volume write unmutes the device, like a volume step from the remote. No other write changes mute. topctl's volume-jump guard therefore applies whether or not the device is muted.
 
 ## CRC
 
