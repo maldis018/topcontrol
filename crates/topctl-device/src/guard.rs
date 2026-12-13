@@ -1,4 +1,4 @@
-//! Safety rules shared by every topctl front end (CLI and GUI).
+//! Safety rules shared by every topctl front end (CLI, desktop and Android).
 //!
 //! These sit on top of [`Setting::validate`], which only checks what the
 //! device would accept. The rules here refuse writes that the device would
@@ -12,7 +12,9 @@
 //! - switching to DAC mode (fixed, full-level output) while unmuted;
 //! - switching to the high output level while unmuted.
 //!
-//! The CLI can override them with `--allow-jump`; the GUI never does.
+//! The CLI can skip them with `--allow-jump`. The apps always check them:
+//! turning the jump limit off passes `None`, and the desktop app mutes
+//! before the two switches instead of skipping the check.
 
 use std::time::Duration;
 
@@ -40,7 +42,8 @@ pub enum Refusal {
 
 /// Check one write against the current settings. `max_raise` is the
 /// largest volume increase allowed in this write, or `None` for no jump
-/// limit; it only applies to volume writes. Values the device itself would
+/// limit; it only applies to volume writes. It fails closed: a NaN or
+/// infinite limit, or a NaN gain, refuses any raise. Values the device itself would
 /// reject (out of range) are left to [`Setting::validate`].
 pub fn check(
     setting: Setting,
@@ -56,7 +59,7 @@ pub fn check(
             let gain_db = new.db() - current.volume.db();
             // No exemption when muted: any volume write unmutes the device.
             if let Some(limit_db) = max_raise
-                && gain_db > limit_db + 1e-9
+                && !raise_allowed(gain_db, limit_db)
             {
                 return Err(Refusal::VolumeJump { gain_db, limit_db });
             }
@@ -70,6 +73,14 @@ pub fn check(
         _ => {}
     }
     Ok(())
+}
+
+/// Whether a volume change of `gain_db` is within `limit_db`. Fails
+/// closed: true only when the change is known to be quieter (or no change)
+/// or within a finite limit, so a NaN gain or a NaN or infinite limit
+/// refuses any raise. Going quieter is always allowed.
+fn raise_allowed(gain_db: f64, limit_db: f64) -> bool {
+    gain_db <= 0.0 || (limit_db.is_finite() && gain_db <= limit_db + 1e-9)
 }
 
 /// A guarded write failed: refused by the rules, or by the session.
@@ -141,6 +152,38 @@ mod tests {
         // No limit: straight to 0 dB, muted or not.
         assert!(check(Setting::Volume, 0, &s, None).is_ok());
         assert!(check(Setting::Volume, 0, &settings(true, 40), None).is_ok());
+    }
+
+    #[test]
+    fn volume_jump_limit_fails_closed() {
+        for muted in [false, true] {
+            let s = settings(muted, 40); // -20 dB
+            for limit in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                // Any raise is refused, even a small one or straight to 0 dB.
+                for raw in [39, 28, 0] {
+                    assert!(
+                        matches!(
+                            check(Setting::Volume, raw, &s, Some(limit)),
+                            Err(Refusal::VolumeJump { .. })
+                        ),
+                        "limit {limit}, raw {raw}"
+                    );
+                }
+                // Going quieter or staying put still works.
+                assert!(check(Setting::Volume, 149, &s, Some(limit)).is_ok());
+                assert!(check(Setting::Volume, 40, &s, Some(limit)).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn nan_gain_is_refused() {
+        // Volume::db() never gives NaN, so test the comparison `check` uses.
+        let refuses = |gain_db, limit_db| !raise_allowed(gain_db, limit_db);
+        assert!(refuses(f64::NAN, MAX_JUMP_DB));
+        assert!(refuses(f64::NAN, f64::NAN));
+        assert!(!refuses(MAX_JUMP_DB, MAX_JUMP_DB));
+        assert!(refuses(MAX_JUMP_DB + 0.5, MAX_JUMP_DB));
     }
 
     #[test]
