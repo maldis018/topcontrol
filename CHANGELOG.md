@@ -24,6 +24,7 @@ Known limitations: while the music app is on screen the volume keys change media
 
 - The 6 dB volume jump limit is now a setting (Settings, Volume safety): any number from 1 to 30 dB, or off after a confirmation (the system alert on macOS and Windows). On at 6 dB by default and for existing settings files; the ceiling still applies when it's off. The CLI keeps its fixed 6 dB limit.
 - The app follows the desktop's accent color, live, on Linux (XDG portal), macOS and Windows, for the level, the slider handle, the floor-to-ceiling band and the ceiling marker. With no accent reported the colors stay as before. The volume-outside-the-markers warning turns red instead of amber when the accent is close to amber, and gains shape cues (an outlined square handle, a thicker ruler line and a warning sign on the dB reading). See docs/accent-color.md.
+- The main window opens tall enough to show everything without scrolling, and the settings window fits its content, both capped at 860 px to fit a 1080p screen. This sets only the first size: a window size you already saved is kept.
 - The settings window shows the commit the app was built from, as "Top Control v0.6.0 (<7-character sha>)". `--version` still prints the bare version.
 
 ### Changed

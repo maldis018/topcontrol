@@ -703,11 +703,15 @@ export component MainWindow inherits Window {
     title: "Top Control";
     icon: @image-url("../../../assets/icon.svg");
     preferred-width: 720px;
-    preferred-height: 480px;
+    // Tall enough to show everything without scrolling, capped so the
+    // window still fits a 1080p screen. Only a first launch uses this: after
+    // that, Rust restores the saved size.
+    preferred-height: min(root.fit-height, 860px);
     min-width: 340px;
     min-height: 320px;
     background: Palette.background;
     property <bool> wide: self.width >= 640px;
+    out property <length> fit-height: hdr.preferred-height + body.preferred-height;
     // Fired on every size change; Rust saves the size once it settles, so
     // an exit that skips the normal shutdown (Cmd-Q on macOS) keeps it.
     callback resized();
@@ -720,7 +724,7 @@ export component MainWindow inherits Window {
 
     VerticalLayout {
         // Header
-        Rectangle {
+        hdr := Rectangle {
             background: Palette.alternate-background;
             HorizontalLayout {
                 padding-left: 14px;
@@ -808,7 +812,8 @@ export component SettingsWindow inherits Window {
     // Set from Rust: `v0.6.0 (abc1234)` (display_version in main.rs).
     in property <string> version;
     preferred-width: 520px;
-    preferred-height: 600px;
+    // Fit the content (it differs per OS), capped as for the main window.
+    preferred-height: min(root.fit-height, 860px);
     min-width: 340px;
     min-height: 300px;
     background: Palette.background;
@@ -820,6 +825,7 @@ export component SettingsWindow inherits Window {
     changed jump-saved => {
         jump-edit.text = self.jump-saved;
     }
+    out property <length> fit-height: body.preferred-height;
     callback close-requested();
 
     // Save the typed number if it's in range, else put the saved one back.

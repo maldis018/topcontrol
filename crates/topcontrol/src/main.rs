@@ -296,9 +296,10 @@ pub fn remember_size(w: &MainWindow) {
     let win = w.window();
     let size = win.size().to_logical(win.scale_factor());
     if size.width >= 100.0 && size.height >= 100.0 {
-        let mut c = app().config.lock().expect("config");
-        c.window.width = size.width;
-        c.window.height = size.height;
+        app().config.lock().expect("config").window = Some(config::Window {
+            width: size.width,
+            height: size.height,
+        });
     }
 }
 
@@ -662,10 +663,12 @@ fn main() -> Result<()> {
     wire(&main.global::<Dac>());
     wire(&settings.global::<Dac>());
     wire(&scene.global::<Dac>());
-    main.window().set_size(slint::LogicalSize::new(
-        config.window.width.max(340.0),
-        config.window.height.max(320.0),
-    ));
+    if let Some(size) = &config.window {
+        main.window().set_size(slint::LogicalSize::new(
+            size.width.max(340.0),
+            size.height.max(320.0),
+        ));
+    }
     {
         // Save the window size half a second after it stops changing.
         let timer = std::rc::Rc::new(slint::Timer::default());

@@ -67,7 +67,10 @@ impl Prefs {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    pub window: Window,
+    /// `None` until the main window is first resized or closed, so a first
+    /// launch opens at the size that fits the content (app.slint).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<Window>,
     /// `None` until the first connection, which sets the ceiling to the
     /// level the DAC is at.
     pub limits: Option<Limits>,
@@ -180,6 +183,21 @@ mod tests {
         assert!(old.prefs.autostart && old.prefs.auto_update);
         assert!(!old.prefs.volume_keys);
         assert_eq!(empty.limits, None);
+    }
+
+    /// No saved size until the window is first resized or closed, so a first
+    /// launch opens at the size that fits the content; a size saved by an
+    /// existing install still loads and round-trips.
+    #[test]
+    fn window_size_is_saved_only_once_set() {
+        let empty: Config = toml::from_str("").unwrap();
+        assert_eq!(empty.window, None);
+        assert!(!toml::to_string_pretty(&empty).unwrap().contains("[window]"));
+        let old: Config = toml::from_str("[window]\nwidth = 720.0\nheight = 614.0\n").unwrap();
+        let size = old.window.as_ref().expect("saved size");
+        assert_eq!((size.width, size.height), (720.0, 614.0));
+        let text = toml::to_string_pretty(&old).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), old);
     }
 
     /// A `gui.toml` as written by an existing install keeps loading: the
