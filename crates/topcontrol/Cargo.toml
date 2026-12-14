@@ -85,14 +85,16 @@ slint = { version = "1.19", features = ["raw-window-handle-06"] }
 windows-registry = "0.6"
 # Live accent color: UISettings.ColorValuesChanged (see src/accent.rs).
 # WASAPI: the default output, the E50 II's endpoint volume and change
-# callbacks (src/win/ffi_audio.rs).
+# callbacks (src/win/ffi_audio.rs). The volume-key hook (src/win/ffi_keys.rs).
 windows = { version = "0.62", features = [
     "Foundation",
     "UI_ViewManagement",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Media_Audio_Endpoints",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 # `windows::core::implement` (the COM callbacks) expands to paths into
 # windows-core, so it must be a direct dependency; same version as above.

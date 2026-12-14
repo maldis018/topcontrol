@@ -1093,10 +1093,7 @@ fn main() -> Result<()> {
         &app_,
         config.prefs.clone(),
         dev.clone(),
-        Box::new(ctl::NoKeys {
-            desktop: "Windows",
-            why: "not yet on Windows".into(),
-        }),
+        Box::new(win::KeyHook),
         win::connector(),
     );
     #[cfg(unix)]

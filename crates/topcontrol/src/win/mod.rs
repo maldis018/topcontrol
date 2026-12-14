@@ -3,9 +3,11 @@
 
 #[cfg(windows)]
 mod ffi_audio;
-// The key decoder is used once the keyboard hook lands.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(windows)]
+mod ffi_keys;
 pub mod vk;
 
 #[cfg(windows)]
 pub use ffi_audio::connector;
+#[cfg(windows)]
+pub use ffi_keys::KeyHook;
