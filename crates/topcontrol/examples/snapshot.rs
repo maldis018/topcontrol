@@ -138,10 +138,12 @@ fn main() {
                     ui.global::<Dac>().set_jump_db(4.5);
                 }
                 if which == "settings-macos" {
-                    // macOS and Windows: start at login and updates, but no
-                    // volume keys or OS-volume hold (ui::apply).
+                    // macOS (and Windows): volume keys and the OS-volume
+                    // hold with the OS's name, start at login and updates
+                    // (ui::apply).
                     let g = ui.global::<Dac>();
-                    g.set_desktop_integration(false);
+                    g.set_desktop_integration(true);
+                    g.set_desktop_name("macOS".into());
                     g.set_autostart_supported(true);
                     g.set_updates_supported(true);
                 }

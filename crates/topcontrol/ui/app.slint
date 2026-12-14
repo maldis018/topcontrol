@@ -98,10 +98,13 @@ export global Dac {
     in property <string> keys-status;
     in property <string> audio-status;
     // What this platform supports (set from Rust). Volume keys and the OS
-    // volume hold need the Linux desktop integration. Autostart is on Linux,
-    // macOS and Windows; updates wherever a release asset exists for this
-    // build (`update::asset_name`).
+    // volume hold need the desktop integration (Linux, macOS and Windows).
+    // Autostart is on Linux, macOS and Windows; updates wherever a release
+    // asset exists for this build (`update::asset_name`).
     in property <bool> desktop-integration: true;
+    // Who owns the volume keys when the app doesn't: "Plasma", "macOS" or
+    // "Windows". Only Plasma's tray scrolls.
+    in property <string> desktop-name: "Plasma";
     in property <bool> autostart-supported: true;
     in property <bool> updates-supported: true;
 
@@ -1063,7 +1066,7 @@ export component SettingsWindow inherits Window {
                                 }
                             }
                             Row {
-                                label: "Key and scroll step";
+                                label: Dac.desktop-name == "Plasma" ? "Key and scroll step" : "Volume-key step";
                                 label-width: 130px;
                                 ComboBox {
                                     model: ["1 step (0.5 dB, 1 dB below -50)", "2 steps (1 dB, 2 dB below -50)"];
@@ -1103,7 +1106,7 @@ export component SettingsWindow inherits Window {
                                     }
                                 }
                                 Text {
-                                    text: "DAC mode fixes the DAC's level, so the keys go back to Plasma and the hold pauses. The OS volume is digital, so playback is no longer bit-perfect. Back in preamp mode, the app lowers the DAC first, then puts the OS volume back to 100%.";
+                                    text: "DAC mode fixes the DAC's level, so the keys go back to " + Dac.desktop-name + " and the hold pauses. The OS volume is digital, so playback is no longer bit-perfect. Back in preamp mode, the app lowers the DAC first, then puts the OS volume back to 100%.";
                                     wrap: word-wrap;
                                     font-size: 11px;
                                     color: Colors.tick;

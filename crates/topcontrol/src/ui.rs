@@ -226,7 +226,14 @@ fn apply(g: &Dac, snap: &Snap) {
     g.set_update_status(snap.update.as_str().into());
     g.set_keys_status(snap.audio.keys.as_str().into());
     g.set_audio_status(snap.audio.hold.as_str().into());
-    g.set_desktop_integration(cfg!(target_os = "linux"));
+    g.set_desktop_integration(cfg!(any(target_os = "linux", target_os = "macos", windows)));
+    g.set_desktop_name(if cfg!(target_os = "macos") {
+        "macOS".into()
+    } else if cfg!(windows) {
+        "Windows".into()
+    } else {
+        "Plasma".into()
+    });
     g.set_autostart_supported(cfg!(any(target_os = "linux", target_os = "macos", windows)));
     g.set_updates_supported(crate::update::asset_name().is_some());
     set_if_changed(
