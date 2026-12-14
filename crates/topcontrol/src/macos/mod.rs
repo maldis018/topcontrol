@@ -3,9 +3,11 @@
 
 #[cfg(target_os = "macos")]
 mod ffi_audio;
-// The key decoder is used once the event tap lands.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(target_os = "macos")]
+mod ffi_keys;
 pub mod sysdef;
 
 #[cfg(target_os = "macos")]
 pub use ffi_audio::connector;
+#[cfg(target_os = "macos")]
+pub use ffi_keys::EventTap;

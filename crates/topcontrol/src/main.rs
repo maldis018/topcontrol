@@ -1085,10 +1085,7 @@ fn main() -> Result<()> {
         &app_,
         config.prefs.clone(),
         dev.clone(),
-        Box::new(ctl::NoKeys {
-            desktop: "macOS",
-            why: "not yet on macOS".into(),
-        }),
+        Box::new(macos::EventTap),
         macos::connector(),
     );
     #[cfg(windows)]

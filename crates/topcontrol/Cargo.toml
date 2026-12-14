@@ -45,7 +45,7 @@ resvg = { version = "0.49", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 # Reads the accent color: Slint 1.19.1 never gets it on macOS (see
 # src/accent.rs).
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSColor", "NSColorSpace", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSColor", "NSColorSpace", "NSEvent", "objc2-core-foundation", "objc2-core-graphics"] }
 # Sets Slint's accent so standard widgets follow too. An internal crate, so
 # pinned to the exact Slint version: bump both together.
 i-slint-core = "=1.19.1"
@@ -53,9 +53,15 @@ i-slint-core = "=1.19.1"
 # listeners (src/macos/ffi_audio.rs). The listeners run as blocks on their
 # own dispatch queue.
 objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "objc2-core-audio-types", "objc2", "block2", "dispatch2"] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFDictionary", "CFNumber", "CFRunLoop", "CFMachPort"] }
 block2 = { version = "0.6", default-features = false, features = ["std"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
+# Volume keys (src/macos/ffi_keys.rs): a session event tap for media-key
+# events, decoded through NSEvent (objc2-app-kit above), and the
+# Accessibility check.
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventTypes"] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = ["std", "HIServices", "AXUIElement"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 # Tray: menu bar on macOS, notification area on Windows (systray.rs).

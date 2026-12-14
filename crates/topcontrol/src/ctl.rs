@@ -103,7 +103,8 @@ impl std::fmt::Display for NoVolume {
 
 impl std::error::Error for NoVolume {}
 
-/// Keys that can't be taken (the grabber failed to start); `why` is shown.
+/// Keys that can't be taken (Linux without kglobalaccel); `why` is shown.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct NoKeys {
     pub desktop: &'static str,
     pub why: String,
