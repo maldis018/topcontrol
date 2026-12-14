@@ -2,6 +2,13 @@
 
 All notable changes to Top Control. Versions follow [Semantic Versioning](https://semver.org); until 1.0, a minor version may break the CLI's JSON output or the app's settings file.
 
+## Unreleased
+
+### Releases
+
+- A release now signs one file, `SHA256SUMS`, which lists the SHA-256 of every asset, instead of giving each asset its own `.sha256`, `.minisig` and `.minisig2`. That cuts a release from four files per asset to the assets plus three (`SHA256SUMS`, `SHA256SUMS.minisig`, `SHA256SUMS.minisig2`). Both signatures are still required, now with the trusted comment `v<version> SHA256SUMS`.
+- The updater checks both signatures on `SHA256SUMS` before it downloads the asset, then the asset against its one line in the list. Earlier builds (v0.5.0 and v0.6.0) look for the per-asset files and so can't update to a release from this one on: install it by hand. This build can't install a release made before it either.
+
 ## v0.6.0 (2026-12-13)
 
 The Android app, the volume jump limit as a setting, the desktop accent color and a fixed app icon.

@@ -48,7 +48,7 @@ The job decodes the keystore into a private directory under `$RUNNER_TEMP`, pass
    - `apksigner rotate` twice, making the lineages `topcontrol` to `topcontrol-hybrid-rsa` and `topcontrol` to `topcontrol-hybrid-mldsa`, with `topcontrol` keeping the rollback capability;
    - `apksigner sign`: v2 and v3 by `topcontrol`, and a v3.2 hybrid block with `topcontrol-hybrid-rsa` as the classical signer and `topcontrol-hybrid-mldsa` as the PQC signer, each with its lineage. v1 and v4 are off. `--alignment-preserved true` keeps apksigner from re-padding the entries, so the signed APK is Gradle's output plus a signing block, byte for byte: F-Droid needs that to publish it (see F-Droid). `test-release-signing.sh` checks it.
 3. `check-apk-signature.sh` fails the job unless the APK is zipaligned, verifies from API 24 up, has v2 and v3 signed by `topcontrol` alone, and has a v3.2 block whose signers are the two pinned hybrid keys with the lineage [`topcontrol`, that key] and rollback kept.
-4. The APK is staged as `topcontrol-android-aarch64.apk`, and the release job gives it a `.sha256` file and both minisign signatures (`.minisig`, `.minisig2`) like every other asset.
+4. The APK is staged as `topcontrol-android-aarch64.apk`, and the release job lists it in `SHA256SUMS`, which it signs with both minisign keys, like every other asset.
 
 The lineages are made from the keystore on every release instead of being committed. They hold no secret, but this keeps the repository free of files that must match a keystore, and since `topcontrol` signs them with deterministic RSA (PKCS#1 v1.5) signatures, every release carries the same lineage.
 

@@ -1,8 +1,8 @@
 name: Release
 
 # On a v* tag: build topctl and the Top Control GUI for Linux, Windows and
-# macOS, write a SHA-256 file per asset (and SHA256SUMS), sign each asset
-# and SHA256SUMS twice, and attach everything to a draft release. The macOS
+# macOS, list every asset's SHA-256 in SHA256SUMS, sign SHA256SUMS twice,
+# and attach everything to a draft release. The macOS
 # GUI ships as a zip of Top Control.app (packed with `ditto -c -k
 # --keepParent`), since the updater replaces the whole bundle. The bundle is
 # signed with the Developer ID certificate (hardened runtime), notarized and
@@ -18,19 +18,20 @@ name: Release
 # v3 by the baseline key, plus an APK Signature Scheme v3.2 hybrid block
 # (RSA + ML-DSA, Android 17+), then checks the signatures against the
 # pinned fingerprints. It is staged as topcontrol-android-aarch64.apk and
-# gets its .sha256 and both minisign signatures like every other asset. A
+# listed in the signed SHA256SUMS like every other asset. A
 # tag build fails if ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PASSWORD
 # is missing; a manual run without them warns and stages no APK. Set
 # ANDROID_HYBRID_SIGNING to "false" to ship baseline-only signing (the
 # fallback if hybrid signing breaks).
 #
-# Signatures (the updater requires both):
-# - Ed25519, `<file>.minisig`, with Ubuntu's minisign and the
+# Signatures (the updater requires both). Only SHA256SUMS is signed; each
+# asset is covered by its line in it:
+# - Ed25519, `SHA256SUMS.minisig`, with Ubuntu's minisign and the
 #   MINISIGN_SECRET_KEY secret.
-# - SLH-DSA-SHA2-128s (post-quantum), `<file>.minisig2`, with the official
-#   minisign 2.0.0 Linux binary (pinned by SHA-256 and checked against its
-#   author's Ed25519 key) and the MINISIGN2_SECRET_KEY secret.
-# Both use the same trusted comment, "<tag> <file>". Every signature is then
+# - SLH-DSA-SHA2-128s (post-quantum), `SHA256SUMS.minisig2`, with the
+#   official minisign 2.0.0 Linux binary (pinned by SHA-256 and checked
+#   against its author's Ed25519 key) and the MINISIGN2_SECRET_KEY secret.
+# Both use the same trusted comment, "<tag> SHA256SUMS". Both signatures are then
 # verified against the public keys built into update.rs, so a secret that
 # doesn't match them fails the build. A tag build fails if either secret is
 # missing; a manual (workflow_dispatch) run skips minisign signing with a
@@ -39,9 +40,9 @@ name: Release
 # Asset names and the trusted comment are part of the updater's contract
 # (update::asset_name in crates/topcontrol/src/update.rs):
 # topcontrol-linux-x86_64, topcontrol-windows-x86_64.exe and
-# topcontrol-macos-aarch64.app.zip, each with .sha256, .minisig and .minisig2
-# next to it, signed with the trusted comment "v<version> <asset>". CI checks
-# they still match.
+# topcontrol-macos-aarch64.app.zip, each listed in SHA256SUMS, which comes
+# with SHA256SUMS.minisig and SHA256SUMS.minisig2 signed with the trusted
+# comment "v<version> SHA256SUMS". CI checks they still match.
 on:
   push:
     tags: ["v*"]
@@ -296,8 +297,7 @@ jobs:
       - name: checksums
         working-directory: dist
         run: |
-          for f in *; do sha256sum "$f" > "$f.sha256"; done
-          sha256sum $(ls | grep -v '\.sha256$') > SHA256SUMS
+          sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
       - name: sign
         env:
@@ -347,23 +347,21 @@ jobs:
 
           # The updater requires this exact trusted comment in both
           # signatures: keep it in step with update::trusted_comment.
-          files=$(ls | grep -vE '\.sha256$')
-          for f in ${files}; do
-            minisign -S -s "${key}" -m "$f" -t "${GITHUB_REF_NAME} $f"
-            "${minisign2}" -S -s "${key2}" -m "$f" -x "$f.minisig2" -t "${GITHUB_REF_NAME} $f"
-          done
+          f=SHA256SUMS
+          minisign -S -s "${key}" -m "$f" -t "${GITHUB_REF_NAME} $f"
+          "${minisign2}" -S -s "${key2}" -m "$f" -x "$f.minisig2" -t "${GITHUB_REF_NAME} $f"
 
-          # Check every signature against the keys the app has built in.
+          # Check both signatures against the keys the app has built in.
           pk=$(sed -n 's/^ *Some("\(RW[A-Za-z0-9+/=]*\)");$/\1/p' ../src/crates/topcontrol/src/update.rs)
           pk2=$(sed -n 's/^ *Some("\(U0[A-Za-z0-9+/=]*\)");$/\1/p' ../src/crates/topcontrol/src/update.rs)
           [[ -n "${pk}" && -n "${pk2}" ]] || { echo "::error::public keys not found in update.rs"; exit 1; }
-          for f in ${files}; do
-            want="${GITHUB_REF_NAME} $f"
-            got=$(minisign -Vm "$f" -x "$f.minisig" -P "${pk}" -Q)
-            [[ "${got}" == "${want}" ]] || { echo "::error::$f.minisig: trusted comment ${got}"; exit 1; }
-            got=$("${minisign2}" -Vm "$f" -x "$f.minisig2" -P "${pk2}" -Q)
-            [[ "${got}" == "${want}" ]] || { echo "::error::$f.minisig2: trusted comment ${got}"; exit 1; }
-          done
+          want="${GITHUB_REF_NAME} $f"
+          got=$(minisign -Vm "$f" -x "$f.minisig" -P "${pk}" -Q)
+          [[ "${got}" == "${want}" ]] || { echo "::error::$f.minisig: trusted comment ${got}"; exit 1; }
+          got=$("${minisign2}" -Vm "$f" -x "$f.minisig2" -P "${pk2}" -Q)
+          [[ "${got}" == "${want}" ]] || { echo "::error::$f.minisig2: trusted comment ${got}"; exit 1; }
+          # And every staged file against the list.
+          sha256sum -c --strict SHA256SUMS
           ls -l
       - name: draft release
         if: startsWith(github.ref, 'refs/tags/v')

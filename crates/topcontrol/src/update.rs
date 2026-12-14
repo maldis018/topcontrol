@@ -5,15 +5,17 @@
 //!    `GET https://api.github.com/repos/<REPO>/releases/latest`. Drafts and
 //!    pre-releases are never returned by that endpoint.
 //! 2. If its tag (`vX.Y.Z`) is newer than this build, pick this platform's
-//!    asset (see [`asset_name`]) plus `<asset>.sha256`, `<asset>.minisig`
-//!    (Ed25519) and `<asset>.minisig2` (SLH-DSA) ([`pick_update`]).
-//! 3. Download the four files. (A build missing either public key stops
-//!    before this and only reports the release as available: nothing is
-//!    installed without both signatures.)
-//! 4. Check the SHA-256, then the Ed25519 signature, then the SLH-DSA
-//!    signature, each with the same exact trusted comment
-//!    (`v<version> <asset>`), then run the new binary with `--version` and
-//!    check it prints exactly `topcontrol <version>`. Requiring both
+//!    asset (see [`asset_name`]) plus the release's checksum list,
+//!    `SHA256SUMS`, and its two signatures, `SHA256SUMS.minisig` (Ed25519)
+//!    and `SHA256SUMS.minisig2` (SLH-DSA) ([`pick_update`]).
+//! 3. Download the checksum list and both signatures, and check the
+//!    Ed25519 signature, then the SLH-DSA one, each with the exact trusted
+//!    comment `v<version> SHA256SUMS`. (A build missing either public key
+//!    stops before this and only reports the release as available: nothing
+//!    is installed without both signatures.)
+//! 4. Download the asset, check its SHA-256 against its one line in the
+//!    signed list, then run the new binary with `--version` and check it
+//!    prints exactly `topcontrol <version>`. Requiring both
 //!    signatures means a flaw in one scheme or one implementation (both
 //!    minisign 2.0 and slh-dsa 0.2 are new) is not enough to forge an
 //!    update, and the SLH-DSA one keeps updates safe against a future
@@ -61,24 +63,29 @@ pub const REPO: &str = "maldis018/topcontrol";
 const USER_AGENT: &str = "topcontrol-updater";
 /// The Ed25519 release signing key: minisign, key ID `5FA5F4B3B6B801B5`
 /// (the base64 line of its `.pub` file, also published in the README).
-/// Release files carry its signature in `<file>.minisig`.
+/// A release's `SHA256SUMS` carries its signature in `SHA256SUMS.minisig`.
 ///
 /// Every install needs a valid signature from this key and from
-/// [`MINISIGN2_PUBLIC_KEY`], both with the trusted comment naming the
-/// release and the asset. If either were `None`, the updater would check
-/// for releases but only report a newer one, never install it.
+/// [`MINISIGN2_PUBLIC_KEY`] over `SHA256SUMS`, both with the trusted comment
+/// naming the release. If either were `None`, the updater would check for
+/// releases but only report a newer one, never install it.
 pub const MINISIGN_PUBLIC_KEY: Option<&str> =
     Some("RWS1Abi2s/SlXxj/a6ACmFacLTtn4cqWzujgVgZyvtX5Za+VaHReRQnq");
 /// The SLH-DSA-SHA2-128s (post-quantum) release signing key: minisign 2.0,
-/// key ID `B8001DA74845F7CB`, also published in the README. Release files
-/// carry its signature in `<file>.minisig2`; see [`minisig2`].
+/// key ID `B8001DA74845F7CB`, also published in the README. A release's
+/// `SHA256SUMS` carries its signature in `SHA256SUMS.minisig2`; see
+/// [`minisig2`].
 pub const MINISIGN2_PUBLIC_KEY: Option<&str> =
     Some("U0zL90VIpx0AuG1yicHeXKhC8N0vsUBhj10A5i9r/mYpp1bKsnlHsVZ9");
 
 /// Largest `.minisig` accepted. A real one is under 400 bytes.
 const MAX_MINISIG_BYTES: u64 = 4 * 1024;
-/// Largest `.sha256` accepted.
-const MAX_SHA256_BYTES: u64 = 4 * 1024;
+/// The release's checksum list, in `sha256sum` format. Only this file is
+/// signed; each asset is trusted through its line in it.
+const SUMS: &str = "SHA256SUMS";
+/// Largest `SHA256SUMS` accepted. A real one is about one line (some 100
+/// bytes) per asset.
+const MAX_SUMS_BYTES: u64 = 64 * 1024;
 
 /// Why a newer release isn't installed when a public key is missing.
 const UNSIGNED_WHY: &str = "automatic install needs release signing, which isn't set up yet; \
@@ -305,12 +312,38 @@ fn tag_version(tag: &str) -> Result<semver::Version> {
         .with_context(|| format!("release tag {tag:?} is not a version"))
 }
 
-/// The hex digest from a `.sha256` file (`<hex>  <name>` or just `<hex>`).
-fn parse_sha256(text: &str) -> Result<[u8; 32]> {
-    let hex = text
-        .split_whitespace()
-        .next()
-        .ok_or_else(|| anyhow!("empty checksum file"))?;
+/// `name`'s digest from a `SHA256SUMS` list. Each line is `sha256sum`
+/// output: 64 hex digits, a space, a space or `*` (binary mode), then the
+/// file name. A malformed line, or no line or more than one for `name`, is
+/// an error: the list is signed, so anything unexpected in it is refused
+/// rather than skipped.
+fn sum_for(sums: &str, name: &str) -> Result<[u8; 32]> {
+    let mut found = None;
+    for line in sums.lines() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            continue;
+        }
+        let (hex, rest) = line
+            .split_once(' ')
+            .ok_or_else(|| anyhow!("{SUMS} has a malformed line"))?;
+        let file = rest
+            .strip_prefix(' ')
+            .or_else(|| rest.strip_prefix('*'))
+            .ok_or_else(|| anyhow!("{SUMS} has a malformed line"))?;
+        let digest = parse_digest(hex)?;
+        if file == name {
+            if found.is_some() {
+                bail!("{SUMS} lists {name} more than once");
+            }
+            found = Some(digest);
+        }
+    }
+    found.ok_or_else(|| anyhow!("{SUMS} doesn't list {name}"))
+}
+
+/// A SHA-256 written as 64 hex digits.
+fn parse_digest(hex: &str) -> Result<[u8; 32]> {
     if hex.len() != 64 {
         bail!("checksum is not a SHA-256");
     }
@@ -326,10 +359,10 @@ fn parse_sha256(text: &str) -> Result<[u8; 32]> {
     Ok(out)
 }
 
-/// The trusted comment release.yml signs each asset with
-/// (`-t "${GITHUB_REF_NAME} $f"`, and tags are `v<version>`).
-fn trusted_comment(version: &semver::Version, name: &str) -> String {
-    format!("v{version} {name}")
+/// The trusted comment release.yml signs `SHA256SUMS` with
+/// (`-t "${GITHUB_REF_NAME} SHA256SUMS"`, and tags are `v<version>`).
+fn trusted_comment(version: &semver::Version) -> String {
+    format!("v{version} {SUMS}")
 }
 
 /// Both release public keys (base64 lines of their `.pub` files).
@@ -339,11 +372,11 @@ struct Keys<'k> {
     slh_dsa: &'k str,
 }
 
-/// The signature files that came with a release asset.
+/// The signature files that came with a release's `SHA256SUMS`.
 struct Signatures<'s> {
-    /// `<asset>.minisig`, Ed25519.
+    /// `SHA256SUMS.minisig`, Ed25519.
     minisig: &'s str,
-    /// `<asset>.minisig2`, SLH-DSA.
+    /// `SHA256SUMS.minisig2`, SLH-DSA.
     minisig2: &'s str,
 }
 
@@ -363,25 +396,23 @@ fn verify_ed25519(data: &[u8], minisig: &str, key: &str, comment: &str) -> Resul
     Ok(())
 }
 
-/// Check the downloaded binary against the release's checksum, then its
-/// Ed25519 signature, then its SLH-DSA signature. Both signatures must be
-/// valid and both trusted comments must be exactly `comment`. The comment
-/// is covered by each signature, so a signed file from another release, or
-/// another signed asset from the same release, is refused.
-fn verify(
-    data: &[u8],
-    sha256_file: &str,
-    sigs: &Signatures,
-    keys: Keys,
-    comment: &str,
-) -> Result<()> {
-    let want = parse_sha256(sha256_file)?;
+/// Check the release's `SHA256SUMS` against its Ed25519 signature, then its
+/// SLH-DSA signature. Both must be valid and both trusted comments must be
+/// exactly `comment`. The comment is covered by each signature, so a signed
+/// list from another release is refused.
+fn verify_sums(sums: &[u8], sigs: &Signatures, keys: Keys, comment: &str) -> Result<()> {
+    verify_ed25519(sums, sigs.minisig, keys.ed25519, comment)?;
+    minisig2::verify(sums, sigs.minisig2, keys.slh_dsa, comment)
+}
+
+/// Check the downloaded asset against its line in a verified `SHA256SUMS`.
+fn check_sum(data: &[u8], sums: &str, name: &str) -> Result<()> {
+    let want = sum_for(sums, name)?;
     let got: [u8; 32] = Sha256::digest(data).into();
     if got != want {
         bail!("SHA-256 mismatch");
     }
-    verify_ed25519(data, sigs.minisig, keys.ed25519, comment)?;
-    minisig2::verify(data, sigs.minisig2, keys.slh_dsa, comment)
+    Ok(())
 }
 
 /// A newer release and this platform's files in it.
@@ -395,8 +426,8 @@ struct Update<'a> {
 }
 
 /// Whether `release` is newer than `current` and, if so, its `name` asset
-/// with the `.sha256`, `.minisig` and `.minisig2` files next to it. `Ok(None)` means up
-/// to date (same or older). A newer release that lacks one of the four
+/// with `SHA256SUMS` and its `.minisig` and `.minisig2`. `Ok(None)` means
+/// up to date (same or older). A newer release that lacks one of the four
 /// files is an error.
 fn pick_update<'a>(
     release: &'a Release,
@@ -415,9 +446,9 @@ fn pick_update<'a>(
             .ok_or_else(|| anyhow!("v{version} has no {n}"))
     };
     let bin = find(name)?;
-    let sum = find(&format!("{name}.sha256"))?;
-    let sig = find(&format!("{name}.minisig"))?;
-    let sig2 = find(&format!("{name}.minisig2"))?;
+    let sum = find(SUMS)?;
+    let sig = find(&format!("{SUMS}.minisig"))?;
+    let sig2 = find(&format!("{SUMS}.minisig2"))?;
     Ok(Some(Update {
         version,
         bin,
@@ -549,25 +580,22 @@ fn check_and_install(exe: &Path, status: &dyn Fn(Status)) -> Result<bool> {
 
     status(Status::Installing(v.clone()));
     info!(%v, "update: downloading");
-    let data = download(&agent, up.bin, MAX_ASSET_BYTES)?;
     let text = |a: &Asset, max: u64| -> Result<String> {
         String::from_utf8(download(&agent, a, max)?)
             .with_context(|| format!("{} is not text", a.name))
     };
-    let sum = text(up.sum, MAX_SHA256_BYTES)?;
+    // The small signed list first, so a bad release fails before the big
+    // download.
+    let sums = text(up.sum, MAX_SUMS_BYTES)?;
     let minisig = text(up.sig, MAX_MINISIG_BYTES)?;
     let minisig2 = text(up.sig2, minisig2::MAX_FILE_BYTES)?;
     let sigs = Signatures {
         minisig: &minisig,
         minisig2: &minisig2,
     };
-    verify(
-        &data,
-        &sum,
-        &sigs,
-        keys,
-        &trusted_comment(&up.version, name),
-    )?;
+    verify_sums(sums.as_bytes(), &sigs, keys, &trusted_comment(&up.version))?;
+    let data = download(&agent, up.bin, MAX_ASSET_BYTES)?;
+    check_sum(&data, &sums, name)?;
     install(exe, &data, &up.version)?;
     info!(%v, path = %exe.display(), "update: installed");
     status(Status::Installed(v));
@@ -898,36 +926,84 @@ mod tests {
         assert!(tag_version("latest").is_err());
     }
 
+    const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
     #[test]
-    fn checksum_files() {
-        let hex = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-        let want = parse_sha256(hex).unwrap();
+    fn digests() {
+        let want = parse_digest(HELLO).unwrap();
         assert_eq!(want, <[u8; 32]>::from(Sha256::digest(b"hello")));
-        assert_eq!(
-            parse_sha256(&format!("{hex}  topcontrol-linux-x86_64\n")).unwrap(),
-            want
-        );
-        assert!(parse_sha256("abc").is_err());
-        assert!(parse_sha256("").is_err());
+        assert!(parse_digest("abc").is_err());
+        assert!(parse_digest("").is_err());
         // A sign that from_str_radix would accept.
-        assert!(parse_sha256(&format!("+{}", &hex[1..])).is_err());
+        assert!(parse_digest(&format!("+{}", &HELLO[1..])).is_err());
     }
 
     #[test]
-    fn checksum_with_multibyte_characters_is_an_error_not_a_panic() {
+    fn digest_with_multibyte_characters_is_an_error_not_a_panic() {
         // 62 ASCII bytes plus a 2-byte character: 64 bytes, but byte 63 is
         // not a char boundary, so slicing it would panic.
         let text = format!("{}é", "0".repeat(62));
         assert_eq!(text.len(), 64);
-        assert!(parse_sha256(&text).is_err());
+        assert!(parse_digest(&text).is_err());
         let text = format!("é{}", "0".repeat(62));
-        assert!(parse_sha256(&text).is_err());
+        assert!(parse_digest(&text).is_err());
+    }
+
+    #[test]
+    fn sums_list_lookup() {
+        let other = "0".repeat(64);
+        let want = parse_digest(HELLO).unwrap();
+        // sha256sum's text mode (two spaces) and binary mode (` *`), with
+        // or without CRLF and a trailing newline.
+        let sums = format!(
+            "{other}  topctl-linux-x86_64\n{HELLO}  topcontrol-linux-x86_64\n{other} *topcontrol-windows-x86_64.exe\n"
+        );
+        assert_eq!(sum_for(&sums, "topcontrol-linux-x86_64").unwrap(), want);
+        assert_eq!(
+            sum_for(
+                &format!("{HELLO} *topcontrol-linux-x86_64"),
+                "topcontrol-linux-x86_64"
+            )
+            .unwrap(),
+            want
+        );
+        assert_eq!(sum_for(&format!("{HELLO}  a\r\n\r\n"), "a").unwrap(), want);
+        // The name must match exactly, not as a prefix or suffix.
+        let err = sum_for(&sums, "topcontrol-linux").unwrap_err();
+        assert_eq!(err.to_string(), "SHA256SUMS doesn't list topcontrol-linux");
+        assert!(sum_for(&sums, "linux-x86_64").is_err());
+        assert!(sum_for("", "a").is_err());
+        // Two lines for the asset are refused, even when they agree.
+        let twice = format!("{HELLO}  a\n{HELLO}  a\n");
+        let err = sum_for(&twice, "a").unwrap_err();
+        assert_eq!(err.to_string(), "SHA256SUMS lists a more than once");
+        // Any malformed line is refused, even one for another file.
+        for bad in [
+            format!("{HELLO} a"),
+            format!("{HELLO}a"),
+            HELLO.to_string(),
+            format!("{}  a", &HELLO[1..]),
+            format!("{HELLO}  a\nnot a checksum line\n"),
+        ] {
+            assert!(sum_for(&bad, "a").is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn asset_must_match_its_line() {
+        let sums = format!("{HELLO}  topcontrol-linux-x86_64\n");
+        check_sum(b"hello", &sums, "topcontrol-linux-x86_64").unwrap();
+        let err = check_sum(b"hellp", &sums, "topcontrol-linux-x86_64").unwrap_err();
+        assert_eq!(err.to_string(), "SHA-256 mismatch");
+        // A good file under a name the list doesn't have.
+        assert!(check_sum(b"hello", &sums, "topcontrol-windows-x86_64.exe").is_err());
     }
 
     // Test vectors: a throwaway Ed25519 key and a throwaway SLH-DSA key,
     // made with minisign 2.0.0 (`-G -E -W` and `-G -W`) only for these
     // tests, whose secret keys were deleted. Both signed the same file with
-    // `-t "v0.0.1 topcontrol-linux-x86_64"`.
+    // `-t "v0.0.1 topcontrol-linux-x86_64"`; the tests below use it in place
+    // of a SHA256SUMS list, since what is signed doesn't matter to them.
     use minisig2::tests::{COMMENT, DATA, SIG as MINISIG2};
     const MINISIG: &str = include_str!("update/testdata/test-vector.minisig");
     const ED_PUB_FILE: &str = include_str!("update/testdata/test-ed25519.pub");
@@ -941,13 +1017,6 @@ mod tests {
 
     fn sigs<'s>(minisig: &'s str, minisig2: &'s str) -> Signatures<'s> {
         Signatures { minisig, minisig2 }
-    }
-
-    fn hex_of(data: &[u8]) -> String {
-        Sha256::digest(data)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
     }
 
     #[test]
@@ -1400,85 +1469,75 @@ mod tests {
 
     #[test]
     fn both_signatures_valid() {
-        verify(
-            DATA,
-            &hex_of(DATA),
-            &sigs(MINISIG, MINISIG2),
-            test_keys(),
-            COMMENT,
-        )
-        .unwrap();
+        verify_sums(DATA, &sigs(MINISIG, MINISIG2), test_keys(), COMMENT).unwrap();
     }
 
     #[test]
-    fn tampered_file_is_refused() {
+    fn tampered_list_is_refused() {
         let mut data = DATA.to_vec();
         data[0] ^= 1;
-        // With the original checksum: refused by SHA-256.
         let s = sigs(MINISIG, MINISIG2);
-        let err = verify(&data, &hex_of(DATA), &s, test_keys(), COMMENT).unwrap_err();
-        assert_eq!(err.to_string(), "SHA-256 mismatch");
-        // With a matching (recomputed) checksum: refused by the signatures.
-        let err = verify(&data, &hex_of(&data), &s, test_keys(), COMMENT).unwrap_err();
+        let err = verify_sums(&data, &s, test_keys(), COMMENT).unwrap_err();
         assert!(err.to_string().contains("bad Ed25519 signature"), "{err}");
+        // With a valid Ed25519 signature out of the way, SLH-DSA refuses it
+        // too.
+        let err = minisig2::verify(&data, MINISIG2, test_keys().slh_dsa, COMMENT).unwrap_err();
+        assert_eq!(err.to_string(), "bad SLH-DSA signature");
     }
 
     #[test]
     fn each_signature_is_required_on_its_own() {
-        let hex = hex_of(DATA);
         let keys = test_keys();
         // A broken SLH-DSA signature fails even with a good Ed25519 one...
         let bad2 = MINISIG2.replace(COMMENT, "v0.0.2 topcontrol-linux-x86_64");
-        let err = verify(DATA, &hex, &sigs(MINISIG, &bad2), keys, COMMENT).unwrap_err();
+        let err = verify_sums(DATA, &sigs(MINISIG, &bad2), keys, COMMENT).unwrap_err();
         assert_eq!(err.to_string(), "bad SLH-DSA signature");
         // ...and a broken Ed25519 one fails even with a good SLH-DSA one.
         let bad1 = MINISIG.replace(COMMENT, "v0.0.2 topcontrol-linux-x86_64");
-        let err = verify(DATA, &hex, &sigs(&bad1, MINISIG2), keys, COMMENT).unwrap_err();
+        let err = verify_sums(DATA, &sigs(&bad1, MINISIG2), keys, COMMENT).unwrap_err();
         assert!(err.to_string().contains("Ed25519"), "{err}");
         // A missing signature (an empty file) is refused for either.
-        assert!(verify(DATA, &hex, &sigs("", MINISIG2), keys, COMMENT).is_err());
-        assert!(verify(DATA, &hex, &sigs(MINISIG, ""), keys, COMMENT).is_err());
+        assert!(verify_sums(DATA, &sigs("", MINISIG2), keys, COMMENT).is_err());
+        assert!(verify_sums(DATA, &sigs(MINISIG, ""), keys, COMMENT).is_err());
         // The signatures swapped round are refused.
-        assert!(verify(DATA, &hex, &sigs(MINISIG2, MINISIG), keys, COMMENT).is_err());
+        assert!(verify_sums(DATA, &sigs(MINISIG2, MINISIG), keys, COMMENT).is_err());
         // Keys swapped round are refused.
         let swapped = Keys {
             ed25519: keys.slh_dsa,
             slh_dsa: keys.ed25519,
         };
-        assert!(verify(DATA, &hex, &sigs(MINISIG, MINISIG2), swapped, COMMENT).is_err());
+        assert!(verify_sums(DATA, &sigs(MINISIG, MINISIG2), swapped, COMMENT).is_err());
     }
 
     #[test]
-    fn signatures_must_name_this_release_and_asset() {
-        let want = trusted_comment(&semver::Version::new(0, 6, 0), "topcontrol-linux-x86_64");
-        assert_eq!(want, "v0.6.0 topcontrol-linux-x86_64");
+    fn signatures_must_name_this_release_and_the_list() {
+        let want = trusted_comment(&semver::Version::new(0, 6, 0));
+        assert_eq!(want, "v0.6.0 SHA256SUMS");
         // Valid signatures whose trusted comment is something else, as a
-        // signed topctl or a signed file from another release would be.
+        // signed asset or a list from another release would be.
         let s = sigs(MINISIG, MINISIG2);
-        let err = verify(DATA, &hex_of(DATA), &s, test_keys(), &want).unwrap_err();
+        let err = verify_sums(DATA, &s, test_keys(), &want).unwrap_err();
         assert!(err.to_string().contains("signature is for"), "{err}");
     }
 
     #[test]
     fn wrong_key_id_is_refused() {
         // Real signatures, checked against keys they weren't made with.
-        let hex = hex_of(DATA);
         let s = sigs(MINISIG, MINISIG2);
         let mut keys = test_keys();
         keys.slh_dsa = MINISIGN2_PUBLIC_KEY.unwrap();
-        let err = verify(DATA, &hex, &s, keys, COMMENT).unwrap_err();
+        let err = verify_sums(DATA, &s, keys, COMMENT).unwrap_err();
         assert_eq!(err.to_string(), "SLH-DSA signature is from another key");
         let mut keys = test_keys();
         keys.ed25519 = MINISIGN_PUBLIC_KEY.unwrap();
-        assert!(verify(DATA, &hex, &s, keys, COMMENT).is_err());
+        assert!(verify_sums(DATA, &s, keys, COMMENT).is_err());
     }
 
     #[test]
     fn truncated_slh_dsa_signature_is_refused() {
-        let hex = hex_of(DATA);
         let cut = &MINISIG2[..MINISIG2.len() - 200];
         let cut = format!("{cut}\ntrusted comment: {COMMENT}\n");
-        let err = verify(DATA, &hex, &sigs(MINISIG, &cut), test_keys(), COMMENT).unwrap_err();
+        let err = verify_sums(DATA, &sigs(MINISIG, &cut), test_keys(), COMMENT).unwrap_err();
         assert!(err.to_string().contains("wrong length"), "{err}");
     }
 
@@ -1513,12 +1572,11 @@ mod tests {
     const NAME: &str = "topcontrol-linux-x86_64";
     const FULL: &[&str] = &[
         "topctl-linux-x86_64",
-        "topctl-linux-x86_64.sha256",
         NAME,
-        "topcontrol-linux-x86_64.sha256",
-        "topcontrol-linux-x86_64.minisig",
-        "topcontrol-linux-x86_64.minisig2",
+        "topcontrol-windows-x86_64.exe",
         "SHA256SUMS",
+        "SHA256SUMS.minisig",
+        "SHA256SUMS.minisig2",
     ];
 
     #[test]
@@ -1528,9 +1586,9 @@ mod tests {
         let up = pick_update(&r, &cur, NAME).unwrap().expect("newer");
         assert_eq!(up.version, semver::Version::new(0, 5, 1));
         assert_eq!(up.bin.name, NAME);
-        assert_eq!(up.sum.name, "topcontrol-linux-x86_64.sha256");
-        assert_eq!(up.sig.name, "topcontrol-linux-x86_64.minisig");
-        assert_eq!(up.sig2.name, "topcontrol-linux-x86_64.minisig2");
+        assert_eq!(up.sum.name, "SHA256SUMS");
+        assert_eq!(up.sig.name, "SHA256SUMS.minisig");
+        assert_eq!(up.sig2.name, "SHA256SUMS.minisig2");
     }
 
     #[test]
@@ -1561,14 +1619,23 @@ mod tests {
         let cur = semver::Version::new(0, 5, 0);
         for missing in [
             NAME,
-            "topcontrol-linux-x86_64.sha256",
-            "topcontrol-linux-x86_64.minisig",
-            "topcontrol-linux-x86_64.minisig2",
+            "SHA256SUMS",
+            "SHA256SUMS.minisig",
+            "SHA256SUMS.minisig2",
         ] {
             let names: Vec<&str> = FULL.iter().copied().filter(|n| *n != missing).collect();
             let err = pick_update(&release("v0.6.0", &names), &cur, NAME).unwrap_err();
             assert_eq!(format!("{err}"), format!("v0.6.0 has no {missing}"));
         }
+        // The old per-asset files don't stand in for the signed list.
+        let old = [
+            NAME,
+            "topcontrol-linux-x86_64.sha256",
+            "topcontrol-linux-x86_64.minisig",
+            "topcontrol-linux-x86_64.minisig2",
+        ];
+        let err = pick_update(&release("v0.6.0", &old), &cur, NAME).unwrap_err();
+        assert_eq!(format!("{err}"), "v0.6.0 has no SHA256SUMS");
         // A bad tag is an error too.
         assert!(pick_update(&release("latest", FULL), &cur, NAME).is_err());
     }
