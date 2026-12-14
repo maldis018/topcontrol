@@ -152,6 +152,17 @@ pub struct Handle {
     tx: Sender<Msg>,
 }
 
+#[cfg(test)]
+impl Handle {
+    /// A handle no device thread serves. Keep the second value alive: it
+    /// holds the receiver, so commands wait unanswered (a `LowerBy` times
+    /// out) instead of failing at once.
+    pub fn for_test() -> (Self, Box<dyn std::any::Any>) {
+        let (tx, rx) = channel::<Msg>();
+        (Self { tx }, Box::new(rx))
+    }
+}
+
 impl Handle {
     pub fn send(&self, cmd: Cmd) {
         let _ = self.tx.send(Msg::Cmd(cmd));

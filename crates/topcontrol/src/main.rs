@@ -24,6 +24,7 @@ pub const APP_ID: &str = "dev.aldis.topcontrol";
 mod alert;
 mod autostart;
 mod config;
+mod ctl;
 mod devbuild;
 mod device;
 #[cfg(windows)]
@@ -36,8 +37,6 @@ mod update;
 mod accent;
 #[cfg(target_os = "linux")]
 mod audio;
-#[cfg(target_os = "linux")]
-mod ctl;
 #[cfg(target_os = "linux")]
 mod keys;
 #[cfg(target_os = "linux")]
@@ -75,7 +74,7 @@ use scenes::{Field, Scene};
 
 slint::include_modules!();
 
-/// What the OS side reports (Linux: `ctl`).
+/// What the OS side reports (`ctl`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AudioState {
     pub default_is_e50: bool,
@@ -184,7 +183,6 @@ struct App {
     exe: PathBuf,
     #[cfg(target_os = "linux")]
     tray: OnceLock<ksni::blocking::Handle<tray::Tray>>,
-    #[cfg(target_os = "linux")]
     ctl: OnceLock<ctl::Handle>,
 }
 
@@ -250,7 +248,7 @@ impl App {
             }
         }
         self.send(Cmd::StepSize(p.step()));
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(c) = self.ctl.get() {
             c.prefs(p);
         }
@@ -283,16 +281,13 @@ impl App {
             s.dac = st.clone();
             (was, s.hold_inputs())
         };
-        // The OS-volume hold depends on these but sees no PulseAudio event
+        // The OS-volume hold depends on these but sees no OS audio event
         // when they change (after connecting, muting, switching mode).
-        #[cfg(target_os = "linux")]
         if was != now
             && let Some(c) = self.ctl.get()
         {
             c.dac_fixed(now.1);
         }
-        #[cfg(not(target_os = "linux"))]
-        let _ = (was, now);
         self.publish();
     }
 }
@@ -730,6 +725,30 @@ fn restore_keys(why: &str) {
     }
 }
 
+/// Start the audio controller (volume keys and the OS-volume hold).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn spawn_ctl(
+    app_: &Arc<App>,
+    prefs: Prefs,
+    dev: device::Handle,
+    keys: Box<dyn ctl::VolumeKeys>,
+    connect: ctl::Connect,
+) {
+    match ctl::spawn(prefs, dev, keys, connect, |a| {
+        app().snap.lock().expect("snap").audio = a.clone();
+        app().publish();
+    }) {
+        Ok(h) => {
+            // Set the handle first, then send the current state: a change
+            // reported before the handle was set went nowhere, and one
+            // reported after it is sent by `on_dac` itself.
+            let _ = app_.ctl.set(h.clone());
+            h.dac_fixed(app_.snap.lock().expect("snap").dac_fixed());
+        }
+        Err(e) => warn!("audio controller: {e:#}"),
+    }
+}
+
 fn main() -> Result<()> {
     let log = tracing_subscriber::fmt().with_env_filter(
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -853,7 +872,6 @@ fn main() -> Result<()> {
         exe: exe.clone(),
         #[cfg(target_os = "linux")]
         tray: OnceLock::new(),
-        #[cfg(target_os = "linux")]
         ctl: OnceLock::new(),
     });
     let _ = APP.set(app_.clone());
@@ -1034,19 +1052,23 @@ fn main() -> Result<()> {
             }
             Err(e) => warn!("tray (StatusNotifierItem): {e}"),
         }
-        match ctl::spawn(config.prefs.clone(), dev.clone(), |a| {
-            app().snap.lock().expect("snap").audio = a.clone();
-            app().publish();
-        }) {
-            Ok(h) => {
-                // Set the handle first, then send the current state: a change
-                // reported before the handle was set went nowhere, and one
-                // reported after it is sent by `on_dac` itself.
-                let _ = app_.ctl.set(h.clone());
-                h.dac_fixed(app_.snap.lock().expect("snap").dac_fixed());
+        let keys: Box<dyn ctl::VolumeKeys> = match keys::KGlobalAccel::new() {
+            Ok(k) => Box::new(k),
+            Err(e) => {
+                warn!("D-Bus session bus for kglobalaccel: {e:#}");
+                Box::new(ctl::NoKeys {
+                    desktop: "the desktop",
+                    why: format!("kglobalaccel is not reachable: {e:#}"),
+                })
             }
-            Err(e) => warn!("audio controller: {e:#}"),
-        }
+        };
+        spawn_ctl(
+            &app_,
+            config.prefs.clone(),
+            dev.clone(),
+            keys,
+            audio::connector(),
+        );
         if let Err(e) = sleep::spawn(dev.clone()) {
             warn!("logind (suspend and resume): {e:#}");
         }
@@ -1090,14 +1112,12 @@ fn main() -> Result<()> {
     info!("quitting");
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     systray::shutdown();
-    #[cfg(target_os = "linux")]
-    {
-        ctl::SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(c) = app_.ctl.get() {
-            c.shutdown(std::time::Duration::from_secs(3));
-        }
-        restore_keys("exit");
+    ctl::SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(c) = app_.ctl.get() {
+        c.shutdown(std::time::Duration::from_secs(3));
     }
+    #[cfg(target_os = "linux")]
+    restore_keys("exit");
     let was_visible = main.window().is_visible();
     if was_visible {
         remember_size(&main);

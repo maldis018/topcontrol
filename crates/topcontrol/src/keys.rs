@@ -16,6 +16,8 @@ use anyhow::{Result, anyhow};
 use tracing::{info, warn};
 use zbus::blocking::{Connection, Proxy};
 
+use crate::ctl::{Key, Press};
+
 const QT_KEY_VOLUME_DOWN: i32 = 0x0100_0070;
 const QT_KEY_VOLUME_MUTE: i32 = 0x0100_0071;
 const QT_KEY_VOLUME_UP: i32 = 0x0100_0072;
@@ -26,16 +28,17 @@ const FLAGS: u32 = 2 | 4;
 const OUR_COMPONENT: &str = "topcontrol";
 const OUR_FRIENDLY: &str = crate::APP_NAME;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Key {
-    Up,
-    Down,
-    Mute,
+const ALL_KEYS: [Key; 3] = [Key::Up, Key::Down, Key::Mute];
+
+/// KGlobalAccel names and key codes for the shared [`Key`].
+trait KeyExt: Sized {
+    fn qt(self) -> i32;
+    fn ours(self) -> Vec<String>;
+    fn kmix(self) -> Vec<String>;
+    fn from_action(action: &str) -> Option<Self>;
 }
 
-impl Key {
-    const ALL: [Key; 3] = [Key::Up, Key::Down, Key::Mute];
-
+impl KeyExt for Key {
     fn qt(self) -> i32 {
         match self {
             Key::Up => QT_KEY_VOLUME_UP,
@@ -69,14 +72,8 @@ impl Key {
     }
 
     fn from_action(action: &str) -> Option<Key> {
-        Key::ALL.into_iter().find(|k| k.ours()[1] == action)
+        ALL_KEYS.into_iter().find(|k| k.ours()[1] == action)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Press {
-    Pressed,
-    Repeated,
 }
 
 /// `QList<QKeySequence>`: each sequence is a struct of up to four keys.
@@ -130,15 +127,15 @@ impl KGlobalAccel {
 
     fn bind(&self) -> Result<Vec<Key>> {
         let p = self.proxy()?;
-        for k in Key::ALL {
+        for k in ALL_KEYS {
             let _: () = p.call("doRegister", &(k.ours(),))?;
         }
-        for k in Key::ALL {
+        for k in ALL_KEYS {
             let empty: Keys = vec![];
             let _: () = p.call("setForeignShortcutKeys", &(k.kmix(), empty))?;
         }
         let mut failed = vec![];
-        for k in Key::ALL {
+        for k in ALL_KEYS {
             let want: Keys = vec![(vec![k.qt(), 0, 0, 0],)];
             let got: Keys = p.call("setShortcutKeys", &(k.ours(), want, FLAGS))?;
             info!(?k, ?got, "bound");
@@ -158,7 +155,7 @@ impl KGlobalAccel {
 
     /// Current owners, for the status line and the evidence log.
     pub fn describe(&self) -> String {
-        Key::ALL
+        ALL_KEYS
             .iter()
             .map(|k| {
                 let ours = self.shortcut_keys(&k.ours()).unwrap_or_default();
@@ -224,13 +221,13 @@ pub fn restore(conn: &Connection) -> Result<()> {
         "/kglobalaccel",
         "org.kde.KGlobalAccel",
     )?;
-    for k in Key::ALL {
+    for k in ALL_KEYS {
         let empty: Keys = vec![];
         // Our component may not exist; ignore errors here.
         let _ = p.call::<_, _, Keys>("setShortcutKeys", &(k.ours(), empty, FLAGS));
         let _ = p.call::<_, _, ()>("unRegister", &(k.ours(),));
     }
-    for k in Key::ALL {
+    for k in ALL_KEYS {
         let current: Keys = p.call("shortcutKeys", &(k.kmix(),)).unwrap_or_default();
         let has_key = current.iter().any(|s| s.0.iter().any(|&c| c != 0));
         if !has_key {
@@ -239,4 +236,25 @@ pub fn restore(conn: &Connection) -> Result<()> {
         }
     }
     Ok(())
+}
+
+impl crate::ctl::VolumeKeys for KGlobalAccel {
+    fn take_over(&mut self) -> Result<()> {
+        KGlobalAccel::take_over(self)
+    }
+    fn release(&mut self) -> Result<()> {
+        KGlobalAccel::release(self)
+    }
+    fn is_taken(&self) -> bool {
+        KGlobalAccel::is_taken(self)
+    }
+    fn listen(&mut self, tx: Sender<(Key, Press)>) -> Result<()> {
+        KGlobalAccel::listen(self, tx)
+    }
+    fn describe(&self) -> String {
+        KGlobalAccel::describe(self)
+    }
+    fn desktop(&self) -> &'static str {
+        "Plasma"
+    }
 }

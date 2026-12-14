@@ -8,9 +8,12 @@
 use std::ffi::CString;
 use std::io::BufReader;
 use std::os::unix::net::UnixStream;
+use std::sync::mpsc::Sender;
 
 use anyhow::{Context, Result, anyhow};
 use pulseaudio::protocol::{self, Command, SubscriptionEventFacility, SubscriptionMask};
+
+use crate::ctl::{Msg, OsAudio, OsVolume};
 
 /// USB IDs of the E50 II, as PipeWire puts them in the sink properties.
 const VENDOR: &str = "0x152a";
@@ -206,4 +209,76 @@ impl Sink {
         let max = self.volumes.iter().copied().max().unwrap_or(0);
         f64::from(max) * 100.0 / f64::from(protocol::Volume::NORM.as_u32())
     }
+}
+
+impl From<&Sink> for OsVolume {
+    fn from(s: &Sink) -> Self {
+        OsVolume {
+            id: s.index,
+            name: s.name.clone(),
+            percent: s.percent(),
+            max_db: s.max_db(),
+            at_norm: s.at_norm(),
+        }
+    }
+}
+
+/// [`OsAudio`] over the PulseAudio command connection.
+struct Pulse {
+    cmd: Conn,
+    /// The E50 II sink's channel count, from the last `e50()`.
+    channels: u8,
+}
+
+impl OsAudio for Pulse {
+    fn default_output(&mut self) -> Result<(String, bool)> {
+        let name = self.cmd.default_sink_name()?.unwrap_or_default();
+        let is_e50 = !name.is_empty() && self.cmd.sink(&name).is_ok_and(|s| s.is_e50);
+        Ok((name, is_e50))
+    }
+
+    fn e50(&mut self) -> Result<Option<OsVolume>> {
+        let sinks = self.cmd.sinks().map_err(|e| anyhow!("list sinks: {e:#}"))?;
+        let found = sinks.iter().find(|s| s.is_e50);
+        if let Some(s) = found {
+            self.channels = s.channels;
+        }
+        Ok(found.map(OsVolume::from))
+    }
+
+    fn set_norm(&mut self, v: &OsVolume) -> Result<OsVolume> {
+        self.cmd
+            .set_sink_volume(v.id, self.channels, protocol::Volume::NORM)?;
+        Ok((&self.cmd.sink(&v.name)?).into())
+    }
+}
+
+/// `ctl::Connect` for PulseAudio: a command connection, and a second one
+/// whose events a thread forwards (so replies never interleave with
+/// events).
+pub fn connector() -> crate::ctl::Connect {
+    Box::new(|tx: Sender<Msg>| {
+        let cmd = Conn::connect("topcontrol").context("command connection")?;
+        let mut events = Conn::connect("topcontrol events")
+            .context("event connection")?
+            .subscribe()?;
+        std::thread::Builder::new()
+            .name("pa-events".into())
+            .spawn(move || {
+                loop {
+                    match events.next() {
+                        Ok(_) => {
+                            if tx.send(Msg::Os).is_err() {
+                                return;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Msg::OsLost(format!("PulseAudio event stream: {e:#}")));
+                            return;
+                        }
+                    }
+                }
+            })?;
+        Ok(Box::new(Pulse { cmd, channels: 2 }) as Box<dyn OsAudio>)
+    })
 }
