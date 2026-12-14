@@ -124,6 +124,15 @@ fn install_handlers() {
                 SKIP_NEXT_CLICK.store(true, Ordering::SeqCst);
                 ui::show_main();
             }
+            // As on Linux: a middle click mutes or unmutes.
+            TrayIconEvent::Click {
+                button: MouseButton::Middle,
+                button_state: MouseButtonState::Up,
+                ..
+            } => {
+                debug!("tray: middle click");
+                crate::app().send(Cmd::ToggleMute);
+            }
             _ => {}
         }
     }));
