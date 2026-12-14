@@ -78,7 +78,19 @@ slint = { version = "1.19", features = ["raw-window-handle-06"] }
 # with what the lockfile already has.
 windows-registry = "0.6"
 # Live accent color: UISettings.ColorValuesChanged (see src/accent.rs).
-windows = { version = "0.62", features = ["Foundation", "UI_ViewManagement"] }
+# WASAPI: the default output, the E50 II's endpoint volume and change
+# callbacks (src/win/ffi_audio.rs).
+windows = { version = "0.62", features = [
+    "Foundation",
+    "UI_ViewManagement",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+# `windows::core::implement` (the COM callbacks) expands to paths into
+# windows-core, so it must be a direct dependency; same version as above.
+windows-core = "0.62"
 
 [target.'cfg(unix)'.dependencies]
 # SIGINT, SIGTERM and SIGHUP end the event loop, so every exit saves.

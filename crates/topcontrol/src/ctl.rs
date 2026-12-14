@@ -12,9 +12,6 @@
 //! the hold waits for preamp mode instead (or, if the user chose it, pauses
 //! and leaves the volume keys to the desktop).
 
-// Until the Windows backend lands, Windows doesn't spawn this.
-#![cfg_attr(windows, allow(dead_code))]
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;

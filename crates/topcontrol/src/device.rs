@@ -67,7 +67,6 @@ pub enum Cmd {
     /// raised by the same amount. In DAC mode the level can't be lowered,
     /// so the reply says whether raising is still silent (muted).
     // Sent only by the OS-volume hold (ctl.rs).
-    #[cfg_attr(windows, allow(dead_code))]
     LowerBy(f64, Sender<Result<Lowered>>),
     Limits(LimitsChange),
     StepSize(i32),

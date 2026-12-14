@@ -730,7 +730,6 @@ fn restore_keys(why: &str) {
 }
 
 /// Start the audio controller (volume keys and the OS-volume hold).
-#[cfg_attr(windows, allow(dead_code))]
 fn spawn_ctl(
     app_: &Arc<App>,
     prefs: Prefs,
@@ -1091,6 +1090,17 @@ fn main() -> Result<()> {
             why: "not yet on macOS".into(),
         }),
         macos::connector(),
+    );
+    #[cfg(windows)]
+    spawn_ctl(
+        &app_,
+        config.prefs.clone(),
+        dev.clone(),
+        Box::new(ctl::NoKeys {
+            desktop: "Windows",
+            why: "not yet on Windows".into(),
+        }),
+        win::connector(),
     );
     #[cfg(unix)]
     {
