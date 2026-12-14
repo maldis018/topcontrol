@@ -71,11 +71,11 @@ pub enum Cmd {
     LowerBy(f64, Sender<Result<Lowered>>),
     Limits(LimitsChange),
     StepSize(i32),
-    /// logind: the system is about to sleep / has woken.
-    // Sent by logind (Linux) and the Unix test socket only.
+    /// logind (Linux): the system is about to sleep / has woken. The
+    /// sleep detector (wake.rs, macOS and Windows) sends only Wake.
+    // Sleep is sent by logind and the Unix test socket only.
     #[cfg_attr(not(unix), allow(dead_code))]
     Sleep,
-    #[cfg_attr(not(unix), allow(dead_code))]
     Wake,
     Quit,
 }

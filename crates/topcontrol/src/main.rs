@@ -52,6 +52,8 @@ mod sleep;
 mod testsock;
 #[cfg(target_os = "linux")]
 mod tray;
+#[cfg(any(target_os = "macos", windows, test))]
+mod wake;
 // macOS and Windows tray (tray-icon).
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod systray;
@@ -1048,6 +1050,10 @@ fn main() -> Result<()> {
         if let Err(e) = sleep::spawn(dev.clone()) {
             warn!("logind (suspend and resume): {e:#}");
         }
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    if let Err(e) = wake::spawn(dev.clone()) {
+        warn!("sleep detection: {e:#}");
     }
     #[cfg(unix)]
     {
