@@ -74,9 +74,10 @@ jobs:
             echo "hidapi is built with a C or pkg-config Linux backend" >&2
             exit 1
           fi
-      # The updater looks for its asset names in update.rs (asset_name),
-      # each with .minisig and .minisig2, and the trusted comment
-      # "v<version> <asset>" in both; release.yml must produce all of them.
+      # The updater looks for its asset names in update.rs (asset_name) in
+      # SHA256SUMS, which it needs with .minisig and .minisig2 and the
+      # trusted comment "v<version> SHA256SUMS" in both; release.yml must
+      # produce all of them.
       - name: updater assets and signatures match the release workflow
         if: runner.os == 'Linux'
         shell: bash
@@ -101,14 +102,18 @@ jobs:
           done
           grep -qF 'ditto -c -k --keepParent "target/release/Top Control.app" dist/topcontrol-macos-aarch64.app.zip' .github/workflows/release.yml \
             || { echo "release.yml no longer zips Top Control.app with ditto --keepParent" >&2; exit 1; }
-          grep -qF 'format!("v{version} {name}")' crates/topcontrol/src/update.rs \
+          grep -qF 'const SUMS: &str = "SHA256SUMS";' crates/topcontrol/src/update.rs \
+            || { echo "update.rs no longer reads SHA256SUMS" >&2; exit 1; }
+          grep -qF 'format!("v{version} {SUMS}")' crates/topcontrol/src/update.rs \
             || { echo "update.rs expects a different trusted comment" >&2; exit 1; }
-          grep -qF 'format!("{name}.minisig")' crates/topcontrol/src/update.rs \
-            && grep -qF 'format!("{name}.minisig2")' crates/topcontrol/src/update.rs \
-            || { echo "update.rs no longer looks for .minisig and .minisig2" >&2; exit 1; }
-          # Every staged file is signed (only .sha256 files are skipped).
-          grep -qF -- "files=\$(ls | grep -vE '\.sha256\$')" .github/workflows/release.yml \
-            || { echo "release.yml no longer signs every staged file" >&2; exit 1; }
+          grep -qF 'format!("{SUMS}.minisig")' crates/topcontrol/src/update.rs \
+            && grep -qF 'format!("{SUMS}.minisig2")' crates/topcontrol/src/update.rs \
+            || { echo "update.rs no longer looks for SHA256SUMS.minisig and .minisig2" >&2; exit 1; }
+          # Every staged file is listed, and SHA256SUMS is what gets signed.
+          grep -qxF -- '          sha256sum -- * > SHA256SUMS' .github/workflows/release.yml \
+            || { echo "release.yml no longer lists every staged file in SHA256SUMS" >&2; exit 1; }
+          grep -qxF -- '          f=SHA256SUMS' .github/workflows/release.yml \
+            || { echo "release.yml no longer signs SHA256SUMS" >&2; exit 1; }
           # Ed25519 (default .minisig) and SLH-DSA (.minisig2), same comment.
           grep -qF -- 'minisign -S -s "${key}" -m "$f" -t "${GITHUB_REF_NAME} $f"' .github/workflows/release.yml \
             || { echo "release.yml no longer makes the Ed25519 .minisig with the trusted comment" >&2; exit 1; }

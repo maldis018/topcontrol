@@ -24,17 +24,20 @@ There is also an Android app (sideloaded, arm64), tested on a OnePlus 15 with An
 
 ## Install
 
-Release binaries for each tag are on the [Releases page](https://github.com/maldis018/topcontrol/releases), each with a `.sha256` file and two signatures from two release keys: `.minisig` (Ed25519) and `.minisig2` (SLH-DSA-SHA2-128s, post-quantum). The app's updater requires both. To check a download by hand with [minisign](https://jedisct1.github.io/minisign/):
+Release binaries for each tag are on the [Releases page](https://github.com/maldis018/topcontrol/releases). Each release has a `SHA256SUMS` file listing every binary's SHA-256, and two signatures of that file from two release keys: `SHA256SUMS.minisig` (Ed25519) and `SHA256SUMS.minisig2` (SLH-DSA-SHA2-128s, post-quantum). The app's updater requires both. To check a download by hand with [minisign](https://jedisct1.github.io/minisign/), verify the list, then the file against it:
 
 ```
 # Ed25519, key ID 5FA5F4B3B6B801B5 (any minisign version)
-minisign -Vm topcontrol-linux-x86_64 -P RWS1Abi2s/SlXxj/a6ACmFacLTtn4cqWzujgVgZyvtX5Za+VaHReRQnq
+minisign -Vm SHA256SUMS -P RWS1Abi2s/SlXxj/a6ACmFacLTtn4cqWzujgVgZyvtX5Za+VaHReRQnq
 
 # SLH-DSA, key ID B8001DA74845F7CB (minisign 2.0 or newer)
-minisign -Vm topcontrol-linux-x86_64 -x topcontrol-linux-x86_64.minisig2 -P U0zL90VIpx0AuG1yicHeXKhC8N0vsUBhj10A5i9r/mYpp1bKsnlHsVZ9
+minisign -Vm SHA256SUMS -x SHA256SUMS.minisig2 -P U0zL90VIpx0AuG1yicHeXKhC8N0vsUBhj10A5i9r/mYpp1bKsnlHsVZ9
+
+# Then the files you downloaded (on macOS, `shasum -a 256 -c --ignore-missing`)
+sha256sum -c --ignore-missing SHA256SUMS
 ```
 
-Each signature's trusted comment names the tag and the file, for example `v0.5.0 topcontrol-linux-x86_64`. `SHA256SUMS` is signed the same way. The desktop app's assets are `topcontrol-linux-x86_64`, `topcontrol-macos-aarch64.app.zip` (a zip of `Top Control.app`) and `topcontrol-windows-x86_64.exe`; its updater installs the one for its platform. The Android app is `topcontrol-android-aarch64.apk`. To build from source you need a Rust toolchain, 1.100 or newer, from [rustup](https://rustup.rs).
+Each signature's trusted comment names the tag and the list, for example `v0.6.1 SHA256SUMS`. Releases up to v0.6.0 instead carried a `.sha256`, `.minisig` and `.minisig2` next to each file. The desktop app's assets are `topcontrol-linux-x86_64`, `topcontrol-macos-aarch64.app.zip` (a zip of `Top Control.app`) and `topcontrol-windows-x86_64.exe`; its updater installs the one for its platform. The Android app is `topcontrol-android-aarch64.apk`. To build from source you need a Rust toolchain, 1.100 or newer, from [rustup](https://rustup.rs).
 
 ### CLI on Linux
 
