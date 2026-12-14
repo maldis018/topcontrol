@@ -85,6 +85,9 @@ pub struct AudioState {
     /// E50 II sink's OS volume: percent and dB.
     pub e50_os: Option<(f64, f64)>,
     pub keys_taken: bool,
+    /// Taking the keys waits for a permission (macOS: Accessibility); the
+    /// Settings window offers to open the OS's settings for it.
+    pub keys_permission: bool,
     pub keys: String,
     pub hold: String,
     /// Shown in the main window: something the user should know about.
@@ -596,6 +599,17 @@ fn wire(g: &Dac) {
         });
     });
     g.on_open_settings(ui::show_settings);
+    g.on_open_key_permission(|| {
+        // Only macOS asks for a permission (Accessibility, for the event
+        // tap); the URL opens that pane of System Settings.
+        #[cfg(target_os = "macos")]
+        if let Err(e) = std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .spawn()
+        {
+            warn!("opening Accessibility settings: {e}");
+        }
+    });
     g.on_check_updates(|| {
         if let Some(u) = app().updater.get() {
             u.send(update::Msg::CheckNow);

@@ -103,6 +103,23 @@ impl std::fmt::Display for NoVolume {
 
 impl std::error::Error for NoVolume {}
 
+/// Taking the keys needs a permission the user grants in the OS's settings
+/// (macOS: Accessibility). The controller then retries by itself every
+/// [`KEYS_RETRY`], so the keys work as soon as it is granted.
+#[derive(Debug)]
+pub struct NeedsPermission(pub String);
+
+impl std::fmt::Display for NeedsPermission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NeedsPermission {}
+
+/// How often to retry taking the keys while a permission is missing.
+const KEYS_RETRY: Duration = Duration::from_secs(3);
+
 /// Keys that can't be taken (Linux without kglobalaccel); `why` is shown.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct NoKeys {
@@ -258,8 +275,17 @@ impl Ctl {
                 if self.state != before {
                     (self.on_state)(&self.state);
                 }
-                // Wait for the next event, then let a burst settle.
-                match self.rx.recv() {
+                // Wait for the next event, then let a burst settle. While the
+                // keys wait for a permission, re-check now and then too.
+                let next = if self.state.keys_permission {
+                    match self.rx.recv_timeout(KEYS_RETRY) {
+                        Err(RecvTimeoutError::Timeout) => Ok(Msg::Os),
+                        other => other.map_err(|_| ()),
+                    }
+                } else {
+                    self.rx.recv().map_err(|_| ())
+                };
+                match next {
                     Ok(first) => {
                         let mut batch = vec![first];
                         while let Ok(m) = self.rx.recv_timeout(Duration::from_millis(30)) {
@@ -338,15 +364,21 @@ impl Ctl {
         let want =
             is_e50 && self.prefs.volume_keys && !os_in_dac && !SHUTTING_DOWN.load(Ordering::SeqCst);
         let mut failed = None;
+        let mut permission = false;
         if want && !self.keys.is_taken() {
             match self.keys.take_over() {
                 Ok(()) => info!("volume keys taken over: {}", self.keys.describe()),
                 Err(e) => {
-                    warn!("taking volume keys: {e:#}");
+                    permission = e.is::<NeedsPermission>();
+                    // Retried every few seconds: log it once.
+                    if !(permission && self.state.keys_permission) {
+                        warn!("taking volume keys: {e:#}");
+                    }
                     failed = Some(format!("{e:#}"));
                 }
             }
         }
+        self.state.keys_permission = permission;
         if self.keys.is_taken() && !self.listening {
             match self.keys.listen(self.key_tx.clone()) {
                 Ok(()) => self.listening = true,
@@ -577,6 +609,29 @@ mod tests {
         c.evaluate(&mut a).unwrap();
         assert!(!c.state.keys_taken);
         assert!(c.state.keys.contains("Desktop"), "{}", c.state.keys);
+    }
+
+    #[test]
+    fn a_missing_permission_is_retried_until_granted() {
+        let w = world(true, Some(vol(100.0, 0.0)), false);
+        let mut a = FakeAudio(w);
+        let missing = Arc::new(Mutex::new(true));
+        let mut c = ctl(Prefs::default());
+        c.keys = Box::new(FakeKeys {
+            taken: false,
+            permission_missing: missing.clone(),
+        });
+        c.evaluate(&mut a).unwrap();
+        assert!(!c.state.keys_taken);
+        assert!(
+            c.state.keys_permission,
+            "the retry and the button need this"
+        );
+        assert!(c.state.keys.contains("grant it"), "{}", c.state.keys);
+        *missing.lock().unwrap() = false;
+        c.evaluate(&mut a).unwrap();
+        assert!(c.state.keys_taken);
+        assert!(!c.state.keys_permission);
     }
 
     #[test]

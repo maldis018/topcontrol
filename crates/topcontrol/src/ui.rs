@@ -225,6 +225,7 @@ fn apply(g: &Dac, snap: &Snap) {
     g.set_autostart_status(snap.autostart.as_str().into());
     g.set_update_status(snap.update.as_str().into());
     g.set_keys_status(snap.audio.keys.as_str().into());
+    g.set_keys_permission(snap.audio.keys_permission);
     g.set_audio_status(snap.audio.hold.as_str().into());
     g.set_desktop_integration(cfg!(any(target_os = "linux", target_os = "macos", windows)));
     g.set_desktop_name(if cfg!(target_os = "macos") {

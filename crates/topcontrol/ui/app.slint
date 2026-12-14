@@ -96,6 +96,8 @@ export global Dac {
     in property <string> autostart-status;
     in property <string> update-status;
     in property <string> keys-status;
+    // Taking the keys waits for a permission (macOS: Accessibility).
+    in property <bool> keys-permission;
     in property <string> audio-status;
     // What this platform supports (set from Rust). Volume keys and the OS
     // volume hold need the desktop integration (Linux, macOS and Windows).
@@ -125,6 +127,8 @@ export global Dac {
     callback set-balance(float);
     callback prefs-changed();
     callback check-updates();
+    // Open the OS's settings page for the keys' permission.
+    callback open-key-permission();
     callback apply-scene(int);
     callback delete-scene(int);
     callback open-scene-dialog();
@@ -1078,8 +1082,18 @@ export component SettingsWindow inherits Window {
                             }
                             Text {
                                 text: Dac.keys-status;
+                                wrap: word-wrap;
                                 font-size: 11px;
                                 color: Colors.tick;
+                            }
+                            if Dac.keys-permission: HorizontalLayout {
+                                alignment: start;
+                                Button {
+                                    text: "Open Accessibility settings";
+                                    clicked => {
+                                        Dac.open-key-permission();
+                                    }
+                                }
                             }
                             Switch {
                                 text: "Hold the E50 II's OS volume at 100%";

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
-use super::{Key, NoVolume, OsAudio, OsVolume, Press, VolumeKeys};
+use super::{Key, NeedsPermission, NoVolume, OsAudio, OsVolume, Press, VolumeKeys};
 
 #[derive(Default)]
 pub struct World {
@@ -47,10 +47,16 @@ impl OsAudio for FakeAudio {
 #[derive(Default)]
 pub struct FakeKeys {
     pub taken: bool,
+    /// Shared so a test can grant the permission while the controller
+    /// holds the keys.
+    pub permission_missing: Arc<Mutex<bool>>,
 }
 
 impl VolumeKeys for FakeKeys {
     fn take_over(&mut self) -> Result<()> {
+        if *self.permission_missing.lock().unwrap() {
+            return Err(NeedsPermission("grant it".into()).into());
+        }
         self.taken = true;
         Ok(())
     }
