@@ -49,6 +49,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 # Sets Slint's accent so standard widgets follow too. An internal crate, so
 # pinned to the exact Slint version: bump both together.
 i-slint-core = "=1.19.1"
+# CoreAudio: the default output, the E50 II's OS volume and change
+# listeners (src/macos/ffi_audio.rs). The listeners run as blocks on their
+# own dispatch queue.
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware", "objc2-core-audio-types", "objc2", "block2", "dispatch2"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString"] }
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 # Tray: menu bar on macOS, notification area on Windows (systray.rs).

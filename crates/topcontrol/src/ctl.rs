@@ -12,8 +12,8 @@
 //! the hold waits for preamp mode instead (or, if the user chose it, pauses
 //! and leaves the volume keys to the desktop).
 
-// Until the macOS and Windows backends land, only Linux spawns this.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// Until the Windows backend lands, Windows doesn't spawn this.
+#![cfg_attr(windows, allow(dead_code))]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};

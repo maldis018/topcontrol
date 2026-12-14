@@ -730,7 +730,7 @@ fn restore_keys(why: &str) {
 }
 
 /// Start the audio controller (volume keys and the OS-volume hold).
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(windows, allow(dead_code))]
 fn spawn_ctl(
     app_: &Arc<App>,
     prefs: Prefs,
@@ -1081,6 +1081,17 @@ fn main() -> Result<()> {
     if let Err(e) = wake::spawn(dev.clone()) {
         warn!("sleep detection: {e:#}");
     }
+    #[cfg(target_os = "macos")]
+    spawn_ctl(
+        &app_,
+        config.prefs.clone(),
+        dev.clone(),
+        Box::new(ctl::NoKeys {
+            desktop: "macOS",
+            why: "not yet on macOS".into(),
+        }),
+        macos::connector(),
+    );
     #[cfg(unix)]
     {
         let mut signals = signal_hook::iterator::Signals::new([

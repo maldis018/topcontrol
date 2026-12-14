@@ -66,8 +66,8 @@ pub enum Cmd {
     /// and confirm with a fresh snapshot. Used before the OS volume is
     /// raised by the same amount. In DAC mode the level can't be lowered,
     /// so the reply says whether raising is still silent (muted).
-    // Sent only by the Linux OS-volume hold (ctl.rs).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    // Sent only by the OS-volume hold (ctl.rs).
+    #[cfg_attr(windows, allow(dead_code))]
     LowerBy(f64, Sender<Result<Lowered>>),
     Limits(LimitsChange),
     StepSize(i32),
