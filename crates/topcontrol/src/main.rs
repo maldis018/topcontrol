@@ -29,9 +29,13 @@ mod devbuild;
 mod device;
 #[cfg(windows)]
 mod logfile;
+#[cfg(any(target_os = "macos", test))]
+mod macos;
 mod scenes;
 mod ui;
 mod update;
+#[cfg(any(windows, test))]
+mod win;
 
 #[cfg(any(windows, target_os = "macos"))]
 mod accent;
