@@ -5538,7 +5538,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "topcontrol"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -5575,7 +5575,7 @@ dependencies = [
 
 [[package]]
 name = "topctl"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -5592,7 +5592,7 @@ dependencies = [
 
 [[package]]
 name = "topctl-android"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "thiserror 2.0.21",
  "topctl-device",
@@ -5603,7 +5603,7 @@ dependencies = [
 
 [[package]]
 name = "topctl-device"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "hidapi",
  "serde",
@@ -5614,7 +5614,7 @@ dependencies = [
 
 [[package]]
 name = "topctl-proto"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "proptest",
  "serde",

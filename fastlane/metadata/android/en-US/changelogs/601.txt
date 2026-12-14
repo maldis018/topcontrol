@@ -1,0 +1,1 @@
+No changes to the app. Release downloads are now checked through one signed checksum list (SHA256SUMS) instead of a signature on every file.

@@ -2,7 +2,9 @@
 
 All notable changes to Top Control. Versions follow [Semantic Versioning](https://semver.org); until 1.0, a minor version may break the CLI's JSON output or the app's settings file.
 
-## Unreleased
+## v0.6.1 (2026-12-14)
+
+Release signing in one file: each release signs a single checksum list instead of every asset.
 
 ### Releases
 
