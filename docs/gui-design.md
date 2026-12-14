@@ -41,6 +41,10 @@ On by default (Settings, "Start at login"; `prefs.autostart` in `gui.toml`). `sr
 - Windows: the value `Top Control` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, `"<this binary>" --hidden`, through Microsoft's `windows-registry` crate (safe API, no unsafe code here). If the user turns the entry off in Task Manager (Startup apps), Windows keeps the value and skips it; the app can't see that either.
 - On every platform the login entry passes `--hidden`, so a login start shows only the tray icon (the menu bar item on macOS, the notification-area icon on Windows) and the Settings switch reads "Start at login (in the tray)". If the tray can't be created, the window opens instead.
 
+### Unsafe code
+
+The crate denies `unsafe`. Four files allow it: `src/macos/ffi_audio.rs` (CoreAudio), `src/macos/ffi_keys.rs` (the CGEventTap that takes the volume keys), `src/win/ffi_audio.rs` (WASAPI over COM) and `src/win/ffi_keys.rs` (the WH_KEYBOARD_LL hook). Neither objc2 0.3 nor the `windows` crate has safe wrappers for these calls. Each `unsafe` block carries a `// SAFETY:` comment saying why it holds. Everything that can be pure lives outside those files and is tested on every platform: key decoding (`src/macos/sysdef.rs`, `src/win/vk.rs`), matching the E50 II, the OS-volume hold's decisions (`src/ctl.rs`) and sleep detection (`src/wake.rs`).
+
 ### Updates
 
 On by default (Settings, "Install updates automatically"; `prefs.auto_update`). `src/update.rs`:

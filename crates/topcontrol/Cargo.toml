@@ -85,7 +85,10 @@ embed-manifest = "1.5"
 
 # The workspace forbids unsafe code, but the code Slint generates carries
 # `#[allow(unsafe_code)]`, which `forbid` rejects. `deny` still keeps unsafe
-# out of this crate's own code.
+# out of this crate's own code, except `src/macos/ffi_*.rs` and
+# `src/win/ffi_*.rs`, which allow it for the OS audio APIs and the
+# volume-key grabbers (each block has a SAFETY comment; docs/gui-design.md,
+# "Unsafe code").
 [lints.rust]
 unsafe_code = "deny"
 
