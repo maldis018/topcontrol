@@ -251,6 +251,14 @@ impl OsAudio for Pulse {
             .set_sink_volume(v.id, self.channels, protocol::Volume::NORM)?;
         Ok((&self.cmd.sink(&v.name)?).into())
     }
+
+    fn set_db(&mut self, v: &OsVolume, max_db: f64) -> Result<OsVolume> {
+        // from_linear rounds the raw value down, so never louder than asked.
+        let linear = 10f32.powf(max_db.min(0.0) as f32 / 20.0);
+        self.cmd
+            .set_sink_volume(v.id, self.channels, protocol::Volume::from_linear(linear))?;
+        Ok((&self.cmd.sink(&v.name)?).into())
+    }
 }
 
 /// `ctl::Connect` for PulseAudio: a command connection, and a second one

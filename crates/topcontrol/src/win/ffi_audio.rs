@@ -200,6 +200,22 @@ impl OsAudio for Wasapi {
         unsafe { e.volume.SetMasterVolumeLevelScalar(1.0, &GUID::zeroed()) }?;
         read(e)
     }
+
+    fn set_db(&mut self, _: &OsVolume, max_db: f64) -> Result<OsVolume> {
+        let e = self
+            .e50
+            .as_ref()
+            .ok_or_else(|| anyhow!("the E50 II went away"))?;
+        let (mut min, mut max, mut step) = (0f32, 0f32, 0f32);
+        // SAFETY: COM calls on a live interface; the out-parameters and the
+        // event-context GUID are locals that live for the call.
+        unsafe {
+            e.volume.GetVolumeRange(&mut min, &mut max, &mut step)?;
+            let db = (f64::from(max) + max_db.min(0.0)).max(f64::from(min)) as f32;
+            e.volume.SetMasterVolumeLevel(db, &GUID::zeroed())?;
+        }
+        read(e)
+    }
 }
 
 /// `ctl::Connect` for WASAPI. The controller thread calls this, so COM is

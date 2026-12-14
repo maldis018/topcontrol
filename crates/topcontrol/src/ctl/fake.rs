@@ -13,6 +13,7 @@ pub struct World {
     pub e50: Option<OsVolume>,
     pub no_volume: bool,
     pub set_norm_calls: u32,
+    pub set_db_calls: Vec<f64>,
 }
 
 pub struct FakeAudio(pub Arc<Mutex<World>>);
@@ -37,6 +38,19 @@ impl OsAudio for FakeAudio {
             percent: 100.0,
             max_db: 0.0,
             at_norm: true,
+            ..v.clone()
+        };
+        w.e50 = Some(n.clone());
+        Ok(n)
+    }
+
+    fn set_db(&mut self, v: &OsVolume, max_db: f64) -> Result<OsVolume> {
+        let mut w = self.0.lock().unwrap();
+        w.set_db_calls.push(max_db);
+        let n = OsVolume {
+            percent: 10f64.powf(max_db / 20.0) * 100.0,
+            max_db,
+            at_norm: max_db.abs() < 1e-9,
             ..v.clone()
         };
         w.e50 = Some(n.clone());

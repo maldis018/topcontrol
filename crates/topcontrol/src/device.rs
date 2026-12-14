@@ -62,8 +62,8 @@ pub enum Cmd {
     TogglePower,
     Set(Setting, i32),
     ApplyScene(Scene),
-    /// Lower the volume by at least this many dB, keeping mute as it was,
-    /// and confirm with a fresh snapshot. Used before the OS volume is
+    /// Lower the volume by up to this many dB, no lower than the user's
+    /// floor, keeping mute as it was, and confirm with a fresh snapshot. Used before the OS volume is
     /// raised by the same amount. In DAC mode the level can't be lowered,
     /// so the reply says whether raising is still silent (muted).
     // Sent only by the OS-volume hold (ctl.rs).
@@ -79,12 +79,13 @@ pub enum Cmd {
     Quit,
 }
 
-/// The answer to `Cmd::LowerBy`: whether the OS volume may now be raised.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// The answer to `Cmd::LowerBy`: how far the OS volume may now be raised.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Lowered {
-    /// Lowered and confirmed: raise away.
-    Done,
+    /// Lowered by this many dB, confirmed by a fresh read: raise the OS
+    /// volume by no more than that. Less than asked when the user's floor
+    /// stopped it, 0 when the DAC was already at (or below) the floor.
+    By(f64),
     /// DAC mode, muted: nothing was lowered, but raising is silent.
     Muted,
     /// DAC mode, unmuted: the level is fixed, so don't raise.
@@ -159,6 +160,20 @@ impl Handle {
     pub fn for_test() -> (Self, Box<dyn std::any::Any>) {
         let (tx, rx) = channel::<Msg>();
         (Self { tx }, Box::new(rx))
+    }
+
+    /// A handle that answers every `LowerBy` with `answer`, as a device
+    /// thread would.
+    pub fn answering_lower_by(answer: Lowered) -> Self {
+        let (tx, rx) = channel::<Msg>();
+        thread::spawn(move || {
+            for m in rx {
+                if let Msg::Cmd(Cmd::LowerBy(_, reply)) = m {
+                    let _ = reply.send(Ok(answer));
+                }
+            }
+        });
+        Self { tx }
     }
 }
 
@@ -447,7 +462,7 @@ impl Dev {
                         Cmd::ApplyScene(scene) => self.apply_scene(s, &scene)?,
                         Cmd::LowerBy(db, reply) => {
                             // The hold shows its own status and warning.
-                            let _ = reply.send(lower_by(s, db));
+                            let _ = reply.send(lower_by(s, db, self.limits().floor_db));
                         }
                     }
                     self.refresh(s)?;
@@ -754,7 +769,7 @@ fn fixed_level(cur: &Settings) -> Option<Lowered> {
     }
 }
 
-fn lower_by(s: &Session, db: f64) -> Result<Lowered> {
+fn lower_by(s: &Session, db: f64, floor_db: f64) -> Result<Lowered> {
     let cur = s.get_settings(TIMEOUT)?;
     if let Some(answer) = fixed_level(&cur) {
         info!(
@@ -763,11 +778,21 @@ fn lower_by(s: &Session, db: f64) -> Result<Lowered> {
         );
         return Ok(answer);
     }
-    let target = volume::lowered_by(cur.volume, db)
-        .ok_or_else(|| anyhow!("the DAC can't go {db:.1} dB below {}", cur.volume))?;
+    // The floor stops this as it stops keys, scroll and the slider.
+    let want = db.min(cur.volume.db() - floor_db);
+    if want <= 1e-9 {
+        info!(
+            at = cur.volume.db(),
+            floor_db, "at the floor: not lowering the DAC for the OS-volume hold"
+        );
+        return Ok(Lowered::By(0.0));
+    }
+    let target = volume::lowered_by(cur.volume, want)
+        .ok_or_else(|| anyhow!("the DAC can't go {want:.1} dB below {}", cur.volume))?;
     info!(
         from = cur.volume.db(),
         to = target.db(),
+        asked = db,
         "lowering DAC before raising OS volume"
     );
     // Quieter only, so the default jump limit never cuts it.
@@ -785,7 +810,7 @@ fn lower_by(s: &Session, db: f64) -> Result<Lowered> {
         write(s, &now, Setting::Mute, 1, max_raise, TIMEOUT)?;
     }
     let fresh = s.get_settings(TIMEOUT)?;
-    if fresh.volume.db() > cur.volume.db() - db + 1e-9 {
+    if fresh.volume.db() > cur.volume.db() - want + 1e-9 {
         return Err(anyhow!(
             "DAC reads {} after lowering, expected {} or lower",
             fresh.volume,
@@ -795,7 +820,8 @@ fn lower_by(s: &Session, db: f64) -> Result<Lowered> {
     if cur.muted && !fresh.muted {
         return Err(anyhow!("DAC was muted but isn't after lowering"));
     }
-    Ok(Lowered::Done)
+    // What the DAC really came down by; the OS volume may rise this much.
+    Ok(Lowered::By(cur.volume.db() - fresh.volume.db()))
 }
 
 /// Apply a pushed change to the cached snapshot. Returns false for changes
@@ -989,18 +1015,33 @@ mod tests {
     }
 
     #[test]
+    fn lower_by_stops_at_the_floor_and_says_how_far_it_went() {
+        // The fake DAC is at -30 dB. A -33 dB floor allows only 3 of the 6.
+        let (mock, s) = fake_dac(|_| {});
+        assert_eq!(lower_by(&s, 6.0, -33.0).unwrap(), Lowered::By(3.0));
+        assert_eq!(setting_writes(&mock), [(id::VOLUME, raw_db(-33.0))]);
+        // At the floor, or below it: nothing is written, and nothing may be
+        // raised.
+        for floor in [-30.0, -20.0] {
+            let (mock, s) = fake_dac(|_| {});
+            assert_eq!(lower_by(&s, 6.0, floor).unwrap(), Lowered::By(0.0));
+            assert_eq!(setting_writes(&mock), [], "floor {floor}");
+        }
+    }
+
+    #[test]
     fn lower_by_in_dac_mode_answers_without_writing() {
         for (muted, answer) in [(false, Lowered::Fixed), (true, Lowered::Muted)] {
             let (mock, s) = fake_dac(|w| {
                 w[10] = u32::from(muted);
                 w[25] = dac_word();
             });
-            assert_eq!(lower_by(&s, 6.0).unwrap(), answer, "muted {muted}");
+            assert_eq!(lower_by(&s, 6.0, -99.0).unwrap(), answer, "muted {muted}");
             assert_eq!(setting_writes(&mock), [], "muted {muted}");
         }
         // Preamp mode lowers (and keeps mute), so the fake does see writes.
         let (mock, s) = fake_dac(|w| w[10] = 1);
-        assert_eq!(lower_by(&s, 6.0).unwrap(), Lowered::Done);
+        assert_eq!(lower_by(&s, 6.0, -99.0).unwrap(), Lowered::By(6.0));
         assert_eq!(
             setting_writes(&mock),
             [(id::VOLUME, raw_db(-36.0)), (id::MUTE, 1)]

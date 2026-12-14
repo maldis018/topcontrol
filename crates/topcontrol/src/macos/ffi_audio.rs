@@ -229,6 +229,22 @@ impl OsAudio for CoreAudio {
         }
         self.e50()?.ok_or_else(|| anyhow!("the E50 II went away"))
     }
+
+    fn set_db(&mut self, v: &OsVolume, max_db: f64) -> Result<OsVolume> {
+        for e in volume_elements(v.id) {
+            let [_, top]: [f64; 2] = get(
+                v.id,
+                addr(kAudioDevicePropertyVolumeRangeDecibels, OUTPUT, e),
+            )?;
+            let db = (top + max_db.min(0.0)) as f32;
+            set(
+                v.id,
+                addr(kAudioDevicePropertyVolumeDecibels, OUTPUT, e),
+                db,
+            )?;
+        }
+        self.e50()?.ok_or_else(|| anyhow!("the E50 II went away"))
+    }
 }
 
 type ListenerBlock = RcBlock<dyn Fn(u32, NonNull<AudioObjectPropertyAddress>)>;

@@ -75,6 +75,9 @@ pub trait OsAudio {
     fn e50(&mut self) -> Result<Option<OsVolume>>;
     /// Put it at 100% and read it back.
     fn set_norm(&mut self, v: &OsVolume) -> Result<OsVolume>;
+    /// Set it to `max_db` below the top of its range (0 or less) and read
+    /// it back. Backends round down where they must round.
+    fn set_db(&mut self, v: &OsVolume, max_db: f64) -> Result<OsVolume>;
 }
 
 pub trait VolumeKeys: Send {
@@ -487,6 +490,13 @@ impl Ctl {
                 );
                 return Ok(());
             }
+            // The user's floor stopped the DAC short: raise the OS volume
+            // only by what the DAC really came down.
+            if let Some(device::Lowered::By(got)) = lowered
+                && got + 0.01 < db
+            {
+                return self.raise_by(os, &e50, got);
+            }
         }
         let after = os.set_norm(&e50)?;
         info!(pct = after.percent, "E50 II OS volume put back to 100%");
@@ -511,6 +521,48 @@ impl Ctl {
         Ok(())
     }
 }
+
+impl Ctl {
+    /// The floor stopped the DAC after `got` dB: raise the OS volume by no
+    /// more than that, so the level never goes up.
+    fn raise_by(&mut self, os: &mut dyn OsAudio, e50: &OsVolume, got: f64) -> Result<()> {
+        self.state.warning.clear();
+        if got < 0.01 {
+            self.state.hold = format!(
+                "At your floor: the DAC can't go lower, so the OS volume stays at {:.0}%.",
+                e50.percent
+            );
+            return Ok(());
+        }
+        let target = (e50.max_db + got).min(0.0);
+        let after = os.set_db(e50, target)?;
+        info!(
+            from = e50.max_db,
+            to = after.max_db,
+            "E50 II OS volume raised only as far as the DAC came down"
+        );
+        self.state.e50_os = Some((after.percent, after.max_db));
+        if after.max_db > target + RAISE_SLACK_DB {
+            // The OS rounded up: put it back rather than end up louder.
+            let back = os.set_db(e50, e50.max_db)?;
+            self.state.e50_os = Some((back.percent, back.max_db));
+            self.state.hold = format!(
+                "At your floor: the OS volume couldn't be set to match the DAC, so it was left at {:.0}%.",
+                back.percent
+            );
+        } else {
+            self.state.hold = format!(
+                "At your floor: the DAC came down {got:.1} dB, so the OS volume went up only that much, to {:.0}%.",
+                after.percent
+            );
+        }
+        Ok(())
+    }
+}
+
+/// How far above the asked level an OS may round the volume when the hold
+/// raises it only partly (dB).
+const RAISE_SLACK_DB: f64 = 0.25;
 
 /// What the hold does with the E50 II's OS volume.
 #[derive(Debug, PartialEq)]
@@ -578,6 +630,7 @@ mod tests {
             e50,
             no_volume,
             set_norm_calls: 0,
+            set_db_calls: vec![],
         }))
     }
 
@@ -671,6 +724,44 @@ mod tests {
             "{}",
             c.state.hold
         );
+    }
+
+    #[test]
+    fn at_the_floor_the_os_volume_rises_only_as_far_as_the_dac_fell() {
+        // The OS volume is 6 dB down; the floor let the DAC come down 2.
+        let w = world(true, Some(vol(50.0, -6.0)), false);
+        let mut c = ctl(hold());
+        c.dev = device::Handle::answering_lower_by(device::Lowered::By(2.0));
+        c.evaluate(&mut FakeAudio(w.clone())).unwrap();
+        let w = w.lock().unwrap();
+        assert_eq!(w.set_norm_calls, 0, "never back to 100%");
+        assert_eq!(w.set_db_calls, [-4.0]);
+        assert!(
+            c.state.hold.starts_with("At your floor"),
+            "{}",
+            c.state.hold
+        );
+        assert!(c.state.warning.is_empty());
+    }
+
+    #[test]
+    fn at_the_floor_with_no_room_the_os_volume_stays() {
+        let w = world(true, Some(vol(50.0, -6.0)), false);
+        let mut c = ctl(hold());
+        c.dev = device::Handle::answering_lower_by(device::Lowered::By(0.0));
+        c.evaluate(&mut FakeAudio(w.clone())).unwrap();
+        let w = w.lock().unwrap();
+        assert_eq!((w.set_norm_calls, w.set_db_calls.len()), (0, 0));
+        assert!(c.state.hold.contains("stays at 50%"), "{}", c.state.hold);
+    }
+
+    #[test]
+    fn the_full_amount_still_goes_back_to_100() {
+        let w = world(true, Some(vol(50.0, -6.0)), false);
+        let mut c = ctl(hold());
+        c.dev = device::Handle::answering_lower_by(device::Lowered::By(6.0));
+        c.evaluate(&mut FakeAudio(w.clone())).unwrap();
+        assert_eq!(w.lock().unwrap().set_norm_calls, 1);
     }
 
     #[test]
