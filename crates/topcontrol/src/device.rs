@@ -142,8 +142,14 @@ impl DacState {
 
 enum Msg {
     Cmd(Cmd),
-    Change(Change),
-    Snapshot(Box<Settings>),
+    /// A change the DAC pushed, and when it arrived. For the volume, these
+    /// include the DAC's report of each write the app made, which can be
+    /// handled after the next write was confirmed; see `Dev::fresh_at`.
+    Change(Change, Instant),
+    /// A settings reply seen on the event stream, and when it arrived. The
+    /// session sends every reply to every subscriber, so these are copies of
+    /// the device thread's own reads; see `Dev::fresh_at`.
+    Snapshot(Box<Settings>, Instant),
     Lost(String),
 }
 
@@ -203,6 +209,7 @@ pub fn spawn(
                 step,
                 on_state: Box::new(on_state),
                 pending: VecDeque::new(),
+                fresh_at: None,
             };
             d.run();
         })
@@ -217,6 +224,11 @@ struct Dev {
     step: i32,
     on_state: Box<dyn Fn(&DacState) + Send>,
     pending: VecDeque<Msg>,
+    /// When `state.settings` was last set from a read or a confirmed write.
+    /// A queued snapshot from before then is older than what is shown (it
+    /// is the read taken just before a volume write, say), so applying it
+    /// would make the volume jump back a step and then forward again.
+    fresh_at: Option<Instant>,
 }
 
 /// When the device last sent anything.
@@ -345,8 +357,8 @@ impl Dev {
                         continue;
                     };
                     let msg = match event {
-                        Event::Changed { change } => Msg::Change(change),
-                        Event::Settings { settings } => Msg::Snapshot(settings),
+                        Event::Changed { change } => Msg::Change(change, Instant::now()),
+                        Event::Settings { settings } => Msg::Snapshot(settings, Instant::now()),
                         _ => continue,
                     };
                     if tx.send(msg).is_err() {
@@ -363,6 +375,7 @@ impl Dev {
         }
         self.state.mcu_version = Some(settings.versions.mcu_label());
         self.state.settings = Some(settings);
+        self.fresh_at = Some(Instant::now());
         Ok((
             session,
             Liveness {
@@ -408,14 +421,12 @@ impl Dev {
             };
             let before = self.state.clone();
             match msg {
-                Msg::Change(c) => {
-                    if let Some(st) = self.state.settings.as_mut()
-                        && !apply_change(st, &c)
-                    {
+                Msg::Change(c, at) => {
+                    if !self.on_change(&c, at) {
                         dirty = true;
                     }
                 }
-                Msg::Snapshot(st) => self.state.settings = Some(*st),
+                Msg::Snapshot(st, at) => self.on_snapshot(*st, at),
                 Msg::Lost(why) => return Err(anyhow!(why)),
                 Msg::Cmd(cmd) => {
                     match cmd {
@@ -506,8 +517,42 @@ impl Dev {
         Ok(())
     }
 
+    /// A change the DAC pushed. A volume that arrived before the thread's
+    /// last confirmed write is the DAC's report of an earlier write: showing
+    /// it would make the volume step back, then forward again. Returns false
+    /// if the cache doesn't track the change, so the caller re-reads.
+    fn on_change(&mut self, c: &Change, at: Instant) -> bool {
+        if let Change::Volume(v) = c
+            && self.fresh_at.is_some_and(|f| at <= f)
+        {
+            debug!(
+                volume = v.db(),
+                "ignoring a volume report older than the shown state"
+            );
+            return true;
+        }
+        match self.state.settings.as_mut() {
+            Some(st) => apply_change(st, c),
+            None => true,
+        }
+    }
+
+    /// A snapshot from the event stream: shown only if it is newer than
+    /// what the thread last read or confirmed itself.
+    fn on_snapshot(&mut self, st: Settings, at: Instant) {
+        if self.fresh_at.is_none_or(|f| at > f) {
+            self.state.settings = Some(st);
+        } else {
+            debug!(
+                volume = st.volume.db(),
+                "ignoring a snapshot older than the shown state"
+            );
+        }
+    }
+
     fn refresh(&mut self, s: &Session) -> Result<()> {
         self.state.settings = Some(s.get_settings(TIMEOUT)?);
+        self.fresh_at = Some(Instant::now());
         Ok(())
     }
 
@@ -550,6 +595,7 @@ impl Dev {
             // the user hasn't read yet.
             self.state.fixed_hint = self.state.fixed_hint.wrapping_add(1);
             self.state.settings = Some(cur);
+            self.fresh_at = Some(Instant::now());
             return Ok(());
         }
         let lim = self.limits();
@@ -584,6 +630,7 @@ impl Dev {
                     let mut st = cur.clone();
                     st.volume = v;
                     self.state.settings = Some(st);
+                    self.fresh_at = Some(Instant::now());
                 }
                 // Not confirmed: read what the DAC is at now.
                 None => self.refresh(s)?,
@@ -943,7 +990,50 @@ mod tests {
             step: 1,
             on_state: Box::new(|_| {}),
             pending: VecDeque::new(),
+            fresh_at: None,
         }
+    }
+
+    #[test]
+    fn a_snapshot_older_than_the_confirmed_volume_is_ignored() {
+        // The read taken just before a volume write reaches the event
+        // stream too, and is handled after the write is confirmed: applying
+        // it would make the volume jump back a step, then forward again.
+        let mut d = dev();
+        let mut old = Settings::from_words(&synthetic::settings_words()).unwrap();
+        old.volume = Volume::from_db(-50.0).unwrap();
+        let read_at = Instant::now();
+        let mut confirmed = old.clone();
+        confirmed.volume = Volume::from_db(-51.0).unwrap();
+        d.state.settings = Some(confirmed);
+        d.fresh_at = Some(Instant::now());
+        d.on_snapshot(old.clone(), read_at);
+        assert_eq!(d.state.settings.as_ref().unwrap().volume.db(), -51.0);
+        // One that arrives later is newer, and is shown.
+        d.on_snapshot(old, Instant::now());
+        assert_eq!(d.state.settings.as_ref().unwrap().volume.db(), -50.0);
+    }
+
+    #[test]
+    fn a_volume_report_older_than_the_confirmed_write_is_ignored() {
+        // Seen on hardware: the DAC's report of write N-1 is handled after
+        // write N is confirmed, so the volume stepped back, then forward.
+        let mut d = dev();
+        let mut st = Settings::from_words(&synthetic::settings_words()).unwrap();
+        st.volume = Volume::from_db(-46.0).unwrap();
+        let report_at = Instant::now();
+        d.state.settings = Some(st);
+        d.fresh_at = Some(Instant::now());
+        let earlier = Change::Volume(Volume::from_db(-44.0).unwrap());
+        assert!(d.on_change(&earlier, report_at));
+        assert_eq!(d.state.settings.as_ref().unwrap().volume.db(), -46.0);
+        // A later one (the DAC's knob or remote) is shown.
+        let knob = Change::Volume(Volume::from_db(-45.0).unwrap());
+        assert!(d.on_change(&knob, Instant::now()));
+        assert_eq!(d.state.settings.as_ref().unwrap().volume.db(), -45.0);
+        // Other settings are applied however late they are.
+        assert!(d.on_change(&Change::Mute(true), report_at));
+        assert!(d.state.settings.as_ref().unwrap().muted);
     }
 
     fn dac_word() -> u32 {
